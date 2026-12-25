@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IWDB 运行原理流程图</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --foreground: #0f172a;
+      --muted-foreground: #64748b;
+      --card: #f8fafc;
+      --card-border: #e2e8f0;
+      --primary: #2563eb;
+      --success: #059669;
+      --warning: #d97706;
+      --chart-2: #0ea5e9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --foreground: #f1f5f9;
+        --muted-foreground: #94a3b8;
+        --card: #162033;
+        --card-border: #293548;
+        --primary: #38bdf8;
+        --success: #34d399;
+        --warning: #fbbf24;
+        --chart-2: #22d3ee;
+      }
+    }
+    body { background: var(--bg); color: var(--foreground); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 16px; }
+    .node-group { cursor: pointer; transition: opacity 0.15s ease; }
+    .node-group:hover rect.node-box { stroke-width: 2.2; }
+    .node-group.active rect.node-box { stroke-width: 2.6; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--primary) 35%, transparent)); }
+    .flow-arrow { fill: none; stroke-width: 1.8; }
+    .flow-dashed { fill: none; stroke-width: 1.6; stroke-dasharray: 5 4; }
+  </style>
+</head>
+<body class="antialiased">
+  <div class="py-1.5 space-y-2.5 min-w-0">
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)] text-xs">
+      <div class="font-semibold text-[var(--foreground)]">IWDB (I Will Do Better) 运行原理 · 点击任意节点查看详情</div>
+      <div class="flex flex-wrap items-center gap-3 text-[var(--muted-foreground)]">
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full inline-block" style="background: var(--primary);"></span>在线快闭环 (&lt;30ms)</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full inline-block" style="background: var(--success);"></span>慢闭环进化与存储</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full inline-block" style="background: var(--muted-foreground);"></span>小任务休眠 (0 Token)</span>
+      </div>
+    </div>
+    <div class="w-full overflow-x-auto pb-1">
+      <svg id="flow-svg" viewBox="0 0 860 286" class="w-full min-w-[720px] h-auto block select-none" role="img" aria-label="IWDB 运行原理流程图">
+        <defs>
+          <marker id="arr-primary" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--primary)" /></marker>
+          <marker id="arr-success" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--success)" /></marker>
+          <marker id="arr-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--muted-foreground)" /></marker>
+          <marker id="arr-warning" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--warning)" /></marker>
+        </defs>
+        <rect x="4" y="4" width="852" height="126" rx="10" fill="var(--card)" fill-opacity="0.45" stroke="var(--card-border)" stroke-width="1" />
+        <text x="16" y="22" font-size="12" font-weight="600" fill="var(--primary)">① 在线快闭环 · 零侵入 Hooks（不挂 PostToolUse · 保护 Prompt Cache）</text>
+        <rect x="4" y="146" width="852" height="136" rx="10" fill="var(--card)" fill-opacity="0.35" stroke="var(--card-border)" stroke-width="1" />
+        <text x="16" y="164" font-size="12" font-weight="600" fill="var(--success)">② 延迟进化慢闭环 · 双层存储（Markdown 可读档案 + SQLite 数学引擎）</text>
+        <path class="flow-arrow" stroke="var(--primary)" marker-end="url(#arr-primary)" d="M 186 72 L 222 72" />
+        <path class="flow-arrow" stroke="var(--primary)" marker-end="url(#arr-primary)" d="M 412 72 L 448 72" />
+        <path class="flow-arrow" stroke="var(--primary)" marker-end="url(#arr-primary)" d="M 632 72 L 668 72" />
+        <path class="flow-dashed" stroke="var(--muted-foreground)" marker-end="url(#arr-muted)" d="M 101 110 L 101 180" />
+        <text x="108" y="141" font-size="12" fill="var(--muted-foreground)">小任务</text>
+        <path class="flow-arrow" stroke="var(--warning)" marker-end="url(#arr-warning)" d="M 756 110 L 756 180" />
+        <text x="764" y="141" font-size="12" fill="var(--warning)">暂定分+切片</text>
+        <path class="flow-arrow" stroke="var(--success)" marker-end="url(#arr-success)" d="M 668 224 L 626 224" />
+        <path class="flow-arrow" stroke="var(--success)" marker-end="url(#arr-success)" d="M 432 224 L 392 224" />
+        <path class="flow-arrow" stroke="var(--success)" marker-end="url(#arr-success)" d="M 294 180 L 294 112" />
+        <text x="200" y="141" font-size="12" fill="var(--success)">分槽弹性注入</text>
+        <path class="flow-dashed" stroke="var(--warning)" marker-end="url(#arr-warning)" d="M 378 110 L 378 138 L 529 138 L 529 180" />
+        <text x="537" y="164" font-size="12" fill="var(--warning)">下轮 ++/-- 结算</text>
+        <g class="node-group active" data-id="gate">
+          <rect class="node-box" x="16" y="34" width="170" height="76" rx="8" fill="var(--card)" stroke="var(--primary)" stroke-width="1.8" />
+          <text x="101" y="57" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">1. T1/T2/T3 按轮闸门</text>
+          <text x="101" y="76" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">总开关 · 单轮自动分级</text>
+          <text x="101" y="94" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">T1休眠 · T2轻增益 · T3闭环</text>
+        </g>
+        <g class="node-group" data-id="pre">
+          <rect class="node-box" x="224" y="34" width="188" height="76" rx="8" fill="var(--card)" stroke="var(--primary)" stroke-width="1.8" />
+          <text x="318" y="57" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">2. PreInvocation(0)</text>
+          <text x="318" y="76" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">结算 ++/-- 与取消豁免</text>
+          <text x="318" y="94" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">熟手5-8+新人1-2注入</text>
+        </g>
+        <g class="node-group" data-id="exec">
+          <rect class="node-box" x="450" y="34" width="182" height="76" rx="8" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.8" />
+          <text x="541" y="57" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">3. 主对话大任务执行</text>
+          <text x="541" y="76" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">工程代码 · 视觉创作 · 产品</text>
+          <text x="541" y="94" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">中途 0 Hook 干扰</text>
+        </g>
+        <g class="node-group" data-id="stop">
+          <rect class="node-box" x="670" y="34" width="174" height="76" rx="8" fill="var(--card)" stroke="var(--warning)" stroke-width="1.8" />
+          <text x="757" y="57" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">4. Stop 数学引擎</text>
+          <text x="757" y="76" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">字节尾读 · M1 几何平均</text>
+          <text x="757" y="94" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">切出摩擦/亮点即刻放行</text>
+        </g>
+        <g class="node-group" data-id="sleep">
+          <rect class="node-box" x="16" y="182" width="170" height="84" rx="8" fill="var(--card)" stroke="var(--muted-foreground)" stroke-width="1.5" stroke-dasharray="4 3" />
+          <text x="101" y="207" text-anchor="middle" font-size="13" font-weight="700" fill="var(--muted-foreground)">休眠直通 (零干扰)</text>
+          <text x="101" y="227" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">不注入 · 不弹条 · 不记录</text>
+          <text x="101" y="246" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">彻底隔绝小任务污染</text>
+        </g>
+        <g class="node-group" data-id="store">
+          <rect class="node-box" x="210" y="182" width="180" height="84" rx="8" fill="var(--card)" stroke="var(--success)" stroke-width="1.8" />
+          <text x="300" y="205" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">7. 双层存储引擎</text>
+          <text x="300" y="225" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">*.md 可读档案 + 脱敏导出</text>
+          <text x="300" y="244" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">SQLite WAL + FTS5 索引</text>
+        </g>
+        <g class="node-group" data-id="bandit">
+          <rect class="node-box" x="434" y="182" width="190" height="84" rx="8" fill="var(--card)" stroke="var(--success)" stroke-width="1.8" />
+          <text x="529" y="205" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">6. Slate Bandit 演化</text>
+          <text x="529" y="225" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">AHP+贝叶斯自适应权重</text>
+          <text x="529" y="244" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Wilson 晋升 · 负增益淘汰</text>
+        </g>
+        <g class="node-group" data-id="distill">
+          <rect class="node-box" x="670" y="182" width="174" height="84" rx="8" fill="var(--card)" stroke="var(--warning)" stroke-width="1.8" />
+          <text x="757" y="205" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">5. 延迟顺路蒸馏</text>
+          <text x="757" y="225" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">临时指令过滤 + 反空话质检</text>
+          <text x="757" y="244" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">显式 0-Token 草稿兜底</text>
+        </g>
+      </svg>
+    </div>
+    <div id="detail-bar" class="pt-2 border-t border-[var(--card-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs">
+      <div class="min-w-0">
+        <span id="detail-title" class="font-semibold text-[var(--primary)]">1. T1/T2/T3 按轮闸门</span>
+        <span class="mx-1.5 text-[var(--muted-foreground)]">|</span>
+        <span id="detail-desc" class="text-[var(--foreground)]">由看板一键总开关控制，按单轮自动分级为 T1 休眠（/compact、闲聊 0 注入不计分）、T2 轻增益（<=3 条不计分）与 T3 大任务全量闭环。</span>
+      </div>
+      <span id="detail-cost" class="shrink-0 font-mono text-[var(--muted-foreground)]">~5-15ms · 0 Token</span>
+    </div>
+  </div>
+  <script>
+    const DETAILS = {
+      gate: { title: "1. T1/T2/T3 按轮闸门", desc: "由看板一键总开关控制，按单轮自动分级为 T1 休眠（/compact、闲聊 0 注入不计分）、T2 轻增益（<=3 条不计分）与 T3 大任务全量闭环。", cost: "~5-15ms · 0 Token" },
+      sleep: { title: "T1 休眠直通（零干扰）", desc: "系统元命令（/compact、/iwdb-*）完全透传，日常问答与查询 0 规则注入、不计分，且不打断上轮大任务的延迟反馈归因链。", cost: "<10ms · 0 Token" },
+      pre: { title: "2. PreInvocation(invocationNum == 0)", desc: "仅在每轮首步触发：完成取消豁免终审、开头 ++/-- 与自然语言打分结算；T2 引用 <=3 条成熟经验，T3 分槽注入 5-10 条，顶部展示 0-Token 分级条。", cost: "~20-30ms · <=650 Tokens" },
+      exec: { title: "3. 主对话大任务执行", desc: "不挂 PostToolUse Hook，编程、剪辑、3D 建模与产品开发全程零中途延迟，首轮固定前缀死守 Prompt Cache。", cost: "0ms 额外开销" },
+      stop: { title: "4. Stop 数学评价引擎", desc: "字节偏移增量尾读 transcript.jsonl（百 MB 日志 <10ms），用 M1 加权几何平均 + 3 套客观 AHP 权重算暂定分并切出摩擦/亮点片段即刻放行。", cost: "~10-30ms · 0 Token" },
+      distill: { title: "5. 严格反水延迟蒸馏", desc: "内置反空话、反问答模板与反临时指令质检门禁，仅在存在跨项目真实方法论时沉淀 WHEN -> DO / AVOID，绝不把普通夸赞或提问当经验。", cost: "主线 0 阻塞" },
+      bandit: { title: "6. Slate Bandit 效用演化", desc: "优势归一化 + 相关性分摊更新 Beta 胜率，满 20 样本贝叶斯收缩校准权重；Wilson 90% 下界晋升 Golden，负增益规则自动隔离淘汰。", cost: "<5ms 本地计算" },
+      store: { title: "7. 双层存储、双回收站与隐私导出", desc: "profiles/<slot>/experiences/*.md 双向同步；SQLite WAL + FTS5 + 90天自动月度归档 + 任务/规则双回收站；5 层隐私脱敏导出 .md 经验包。", cost: "本地持久化 · 零泄密" }
+    };
+    const groups = document.querySelectorAll('.node-group');
+    const titleEl = document.getElementById('detail-title');
+    const descEl = document.getElementById('detail-desc');
+    const costEl = document.getElementById('detail-cost');
+    groups.forEach(g => g.addEventListener('click', () => {
+      groups.forEach(x => x.classList.toggle('active', x === g));
+      const d = DETAILS[g.dataset.id];
+      if (!d) return;
+      titleEl.textContent = d.title;
+      descEl.textContent = d.desc;
+      costEl.textContent = d.cost;
+    }));
+  </script>
+</body>
+</html>

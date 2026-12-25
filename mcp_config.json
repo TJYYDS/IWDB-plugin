@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "engine": {
+      "command": "/bin/sh",
+      "args": [
+        "${PLUGIN_ROOT}/src/run-node.sh",
+        "${PLUGIN_ROOT}/src/mcp/server.mjs"
+      ]
+    }
+  }
+}

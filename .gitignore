@@ -1,0 +1,20 @@
+# Dependencies (runtime requires zero node_modules; devDependencies are only for rebuilding UI)
+node_modules/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Local runtime data, logs, and temporary exports
+*.tmp
+*.log
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+.env.*
+iwdb-exports/
+coverage/

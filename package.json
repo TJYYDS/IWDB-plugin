@@ -1,0 +1,31 @@
+{
+  "name": "iwdb",
+  "version": "0.4.1",
+  "description": "IWDB (I Will Do Better) — Self-evolving mathematical evaluation and experience plugin for Antigravity big projects.",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://github.com/TJYYDS/IWDB-plugin#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TJYYDS/IWDB-plugin.git"
+  },
+  "bugs": {
+    "url": "https://github.com/TJYYDS/IWDB-plugin/issues"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "build:ui": "node scripts/build-ui.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "deploy": "node scripts/build-ui.mjs && node scripts/deploy.mjs",
+    "doctor": "node src/cli.mjs doctor",
+    "stats": "node src/cli.mjs stats",
+    "export": "node src/cli.mjs export",
+    "help": "node src/cli.mjs help"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
+    "esbuild": "^0.28.2"
+  }
+}

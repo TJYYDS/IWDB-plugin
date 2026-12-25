@@ -1,0 +1,25 @@
+{
+  "iwdb-lifecycle": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "/bin/sh ./src/run-node.sh --hook ./src/hooks/session-start.mjs",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "/bin/sh ./src/run-node.sh --hook ./src/hooks/pre-invocation.mjs",
+        "timeout": 5
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "/bin/sh ./src/run-node.sh --hook ./src/hooks/stop.mjs",
+        "timeout": 8
+      }
+    ]
+  }
+}

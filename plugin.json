@@ -1,0 +1,12 @@
+{
+  "name": "iwdb",
+  "displayName": "IWDB — I Will Do Better",
+  "version": "0.4.1",
+  "description": "Lightweight self-evolving experience & mathematical evaluation plugin for Antigravity with per-turn T1/T2/T3 routing, a master ON/OFF toggle, dual Recycle Bins, and an interactive MCP App Growth & Telemetry Dashboard.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "对近期高价值 T3 大任务做一次深度复盘，提炼可复用方法论 (/iwdb-retro)",
+    "整理并合并重复的经验规则，审视黄金晋升与淘汰清单 (/iwdb-consolidate)",
+    "查看 IWDB 功能说明、T1/T2/T3 分级与速查手册 (/iwdb-help)"
+  ]
+}
