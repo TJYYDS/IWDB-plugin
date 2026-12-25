@@ -1,49 +1,141 @@
-# IWDB — I Will Do Better
+<div align="center">
 
-> *Don't just apologize "I will do better". Measure it, learn it, prove it.*
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/hero-dark-en.png" />
+  <source media="(prefers-color-scheme: light)" srcset="./docs/images/hero-light-en.png" />
+  <img alt="IWDB — I Will Do Better Hero Banner" src="./docs/images/hero-dark-en.png" width="100%" />
+</picture>
 
-**IWDB** 是专为 **Antigravity** 打造的轻量级**数学闭环自我进化插件**，仅在**大项目与复杂任务**（前后端编程、3D 建模、视频剪辑、视觉与内容创作、产品开发）中唤醒护航；日常闲聊与小任务 **100% 休眠（`<10ms` · 0 Token · 零污染）**。
+<br />
 
-运行时**零第三方依赖**（基于 Node.js `>= 22.5` 内置 `node:sqlite` WAL/FTS5 与预构建原生 MCP App 看板），克隆即可直接使用。
+<p>
+  <a href="./README.md"><img src="https://img.shields.io/badge/Language-English-0EA5E9?style=for-the-badge" alt="English" /></a>
+  <a href="./README.zh-CN.md"><img src="https://img.shields.io/badge/语言-简体中文-1E293B?style=for-the-badge" alt="简体中文" /></a>
+</p>
+
+<p>
+  <img src="https://img.shields.io/badge/Version-v0.4.1-0EA5E9?style=flat-square" alt="Version v0.4.1" />
+  <img src="https://img.shields.io/badge/Node.js-%E2%89%A522.5-10B981?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 22.5" />
+  <img src="https://img.shields.io/badge/Runtime_Deps-0-8B5CF6?style=flat-square" alt="Zero Runtime Dependencies" />
+  <img src="https://img.shields.io/badge/Storage-Markdown_%2B_SQLite_FTS5-F59E0B?style=flat-square" alt="Markdown + SQLite FTS5" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-334155?style=flat-square" alt="MIT License" /></a>
+</p>
+
+<p>
+  <a href="#why-iwdb">Why IWDB</a> ·
+  <a href="#how-it-works">How It Works</a> ·
+  <a href="#multi-color-dashboard">Evolution Dashboard</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#future-vision--roadmap">Future Vision</a> ·
+  <a href="#mathematical-model">Math Engine</a>
+</p>
+
+</div>
 
 ---
 
-## 核心特性
+> **IWDB (*I Will Do Better*)** is a lightweight, **mathematical closed-loop self-evolution engine** built for **Antigravity** (and architected with a ~95% platform-agnostic core for future AI coding & creative agents).
+>
+> Instead of dumping messy chat transcripts into your context window, IWDB evaluates your real big projects with **M1 weighted geometric scoring + adaptive AHP weights**, distills reusable **`WHEN → DO / AVOID`** playbooks behind strict anti-noise quality gates, and evolves them with a **Slate Multi-Armed Bandit** — while staying **100% asleep (`<10ms · 0 tokens`)** on casual turns.
 
-- **按单轮 T1 / T2 / T3 三级智能路由 + 0-Token 状态条（v0.4.1）**：不再按整个会话一刀切锁死，并在每轮对话上方以 0-Token 极简条实时标明当前分级：
-  - **T1（休眠 · 0 注入 · 不计分）**：`/compact`、打招呼、`test`、找文件与概念问答 0 规则注入、0 打分，且完全透明不打断上轮大任务的延迟反馈归因链。
-  - **T2（轻增益 · ≤3 条 · 不计分）**：跑小脚本、上传 GitHub、教程讲解、单张生图等轻任务，仅引用 `<= 3` 条已验证高相关经验（`<= 220` Token、0 试炼），不打分、不污染大任务统计。
-  - **T3（全量闭环打分）**：程序开发、前端设计、3D 建模、视频剪辑、产品开发等重任务，启用分层分槽注入 + M1 数学评价 + `++`/`--` 与自然语言打分（如「打 90 分」「做得很好/方向不对」）+ Bandit/AHP 进化。
-- **严格反水经验质量门禁**：不会因为普通夸赞（如 `++nice 做得不错`）、提问或一次性需求自动生成无效候选规则，亦拦截「当用户问 X 时回答 Y」类伪经验，确保只沉淀能跨项目真正提质提效的方法论。
-- **原生可视化进化看板（MCP App）**：左侧栏直接打开，内置**一键总开关（开启/暂停即时生效）**、质量/耗时/Token/缓存增长曲线、**任务明细 & 经验规则双回收站**（默认保留 30 天自动清理，支持单/多选恢复、单/多选彻底删除及一键清空）以及 `.md` 脱敏分享与导入导出。
-- **定期自动月度归档压缩（零膨胀）**：每 24 小时自动将超 90 天或超出 200 条明细上限的历史任务汇总压缩为月度统计（保留长期趋势，清理冗余明细与旧日志），亦可在看板一键手动触发。
-- **多方案预设槽（Profile Slots）+ 空白对照模式**：支持最多 5 个物理隔离方案槽（默认提供主力槽 + 测试方案槽）及 0 注入纯采集对照模式，顶部一键热切换（零重启），方便做 A/B 效果对比或安全试用他人经验包。
-- **统一脱敏分享与直导（`iwdb-pack/v2`）**：看板与 CLI 共享统一导出目录（默认 `~/Downloads`，可随时在看板修改）。导出的人类可读 `.md` 经验包经过 **5 层隐私脱敏扫描**（绝不碰 SQLite、私有项目、本地路径、密钥与邮箱），可选附带 3 领域数学权重，并支持他人直接导入（追加试炼或装入独立测试槽）。
-- **9 条内置大师级可进化种子**：安装第一天即可带来正反馈，同时全程接受你本人的 Bandit 优胜劣汰。
-- **零歧义 `++` / `--` 与自然语言打分**：仅识别消息最开头的 `++` / `--`（免疫正文符号、代码、CLI 参数与 Markdown 列表），并支持自然语言打分；配合看板任务明细 & 经验规则双回收站，误删误触随时单/多选恢复。
-- **三层早退/改错字取消豁免**：`<12s`、只读取消或下轮提示词相似度 `>= 55%` 的改词重发自动豁免（0 惩罚）。
-- **M1 加权几何平均 + 3 套客观 AHP 权重 + 自适应校准**：覆盖 `coding` / `creative` / `product`，满 20 次带反馈大任务后按贝叶斯收缩平滑拟合你的真实品味。
-- **分层弹性注入 + 熟手/新人分槽（Slate Bandit）**：熟手槽 5–8 条稳定拉高交付质量，新人槽 1–2 条精准试炼归因，硬顶 Token 预算并保护 Prompt Cache。
-- **双层存储（人类可读 Markdown + SQLite WAL/FTS5）**：直接手改 `.md` 经验档案即自动双向同步。
+<br />
 
----
+<h2 id="why-iwdb">⚡ Why IWDB?</h2>
 
-## 安装方法
+Most "AI memory" tools fail in production for three predictable reasons: they pollute prompts with trivial chat snippets, inflate token bills on every turn, and never prove whether a saved rule actually helped. IWDB solves all three mathematically:
 
-### 前置要求
+| Pain Point | Naive Prompt / Memory Tools | **IWDB (v0.4.1)** |
+| :--- | :--- | :--- |
+| **Casual Turn Overhead** | Injects context & scores even on `"hi"`, `test`, or `/compact` | **Per-Turn `T1 / T2 / T3` Routing**: T1 sleeps at `<10ms · 0 tokens`, completely transparent to attribution |
+| **Garbage Rules** | Saves `"++nice"` or `"when user asks X, reply Y"` as fake lessons | **Strict Anti-Noise Quality Gate**: Blocks praise, questions & one-offs; keeps only reusable engineering/creative methods |
+| **Mid-Task Latency & Cache** | Hooks every tool call (`PostToolUse`), breaking Prompt Cache | **Zero Mid-Turn Hooks**: Injects once at `PreInvocation(0)` with pinned prefix to protect Prompt Cache |
+| **Unverified Instinct** | Never measures if a rule improved quality or slowed things down | **M1 Geometric Mean + Slate Bandit**: Tracks real lift across sessions, promotes proven **Golden (`★`)** rules, quarantines negative-lift ones |
+| **Vendor Lock-In & Privacy** | Opaque cloud vector DB holding proprietary code snippets | **100% Local-First**: Human-editable `*.md` synced with SQLite WAL/FTS5 + **5-Layer Privacy Sanitizer** for sharing `.md` packs |
 
-- **Antigravity**（桌面端 / CLI）
-- **Node.js `>= 22.5`**（需使用内置 `node:sqlite` 模块）
+<br />
 
-### 方式 A：直接克隆安装（macOS / Linux，零构建步骤）
+### 🎯 Per-Turn `T1 / T2 / T3` Smart Routing (0-Token Status Bar)
+
+Every reply displays a native **0-Token status strip** right above the message — zero ambiguity about whether IWDB is sleeping, lightly assisting, or running a full closed-loop evaluation:
+
+<p align="center">
+  <img src="./docs/images/tier-bars-en.png" alt="IWDB Per-Turn T1 T2 T3 0-Token Status Bars" width="100%" />
+</p>
+
+<br />
+
+<h2 id="how-it-works">🔄 How It Works — Dual-Loop Architecture</h2>
+
+IWDB splits execution into a **sub-30ms Fast Online Loop** (zero mid-turn interruption) and an **Async Slow Evolution Loop** (mathematical scoring, anti-noise distillation, Slate Bandit evolution, and local Markdown ↔ SQLite persistence):
+
+<p align="center">
+  <img src="./docs/images/flowchart-en.png" alt="IWDB Dual-Loop Mathematical Evolution Architecture Flowchart" width="100%" />
+</p>
+
+> [!TIP]
+> Want to inspect every node interactively? Open [docs/iwdb_flow.html](./docs/iwdb_flow.html) in any browser — click any stage to see exact latency, token budget, and mathematical formulas.
+
+<br />
+
+<h2 id="multi-color-dashboard">🎨 Native MCP App Evolution Dashboard</h2>
+
+Open **IWDB Evolution Dashboard** straight from Antigravity's left sidebar — zero external server, zero `npm install` at runtime, adaptive **Dark & Light** themes, and semantic multi-color diagnostics across 5 workspaces.
+
+### 📈 Growth Overview — Prove the Gain with Real Metrics
+
+Track **Quality Score**, **Turn Latency**, **Total Tokens**, **Prompt Cache Hit Rate**, and live **A/B deltas against your 0-injection Baseline slot** — complete with an instant **Master ON/OFF Toggle** and multi-slot hot switcher:
+
+<p align="center">
+  <img src="./docs/images/ui-overview-dark.png" alt="IWDB Evolution Dashboard — Growth Overview (Dark Mode)" width="100%" />
+</p>
+
+### 🌈 Multi-Color Workspace Views (Dark & Light Themes)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <p align="center"><strong>🧠 Experiences &amp; Slate Bandit (Light Mode)</strong></p>
+      <img src="./docs/images/ui-experiences-light.png" alt="Experiences and Slate Bandit View" width="100%" />
+      <p><sub>Color-coded <code>Golden ★</code> / <code>Active ●</code> / <code>Candidate ◇</code> tiers, <code>DO</code> / <code>AVOID</code> / <code>PREF</code> cards, Wilson lower-bound win rates, measured lift deltas, and a 30-day Experience Recycle Bin.</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <p align="center"><strong>⚖️ Adaptive 4-Color AHP Weights (Dark Mode)</strong></p>
+      <img src="./docs/images/ui-weights-dark.png" alt="Adaptive AHP Weights View" width="100%" />
+      <p><sub>Visualizes Objective Prior vs. Bayesian-calibrated weights across <strong>Coding</strong>, <strong>Creative</strong>, and <strong>Product</strong> domains using 4 semantic channels: User · Verification · Efficiency · Stability.</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <p align="center"><strong>📋 Episodes Audit &amp; 30-Day Recycle Bin (Light Mode)</strong></p>
+      <img src="./docs/images/ui-episodes-light.png" alt="Episodes Audit and Recycle Bin View" width="100%" />
+      <p><sub>Inspect per-turn U/V/E/S sub-scores, explicit/NL/implicit feedback pills, batch soft-delete &amp; restore from the 30-day Recycle Bin, plus automatic 90-day / 200-row monthly rollup compaction.</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <p align="center"><strong>📦 Profile Slots &amp; 5-Layer Sanitized Share (Dark Mode)</strong></p>
+      <img src="./docs/images/ui-share-dark.png" alt="Profile Slots and Privacy-Sanitized Pack Sharing View" width="100%" />
+      <p><sub>Run up to 5 isolated Profile Slots (including 0-injection Baseline for clean A/B trials) and export/import human-readable <code>.md</code> Experience Packs scrubbed by a 5-layer privacy scanner.</sub></p>
+    </td>
+  </tr>
+</table>
+
+<br />
+
+<h2 id="quick-start">🚀 Quick Start</h2>
+
+### Prerequisites
+
+- **Antigravity** (Desktop App or CLI)
+- **Node.js `>= 22.5`** (uses built-in `node:sqlite` — **zero third-party runtime dependencies**)
+
+### Option A: Direct Clone (macOS / Linux — Zero Build Step)
 
 ```bash
 git clone https://github.com/TJYYDS/IWDB-plugin.git ~/.gemini/config/plugins/iwdb
 ```
 
-克隆完成后重启或刷新 Antigravity 插件列表，确认 **`iwdb`** 已启用即可开始使用。
+Restart or refresh your Antigravity plugins list and verify **`iwdb`** is enabled. You get **9 battle-tested starter seeds** on day one — all subject to your own Bandit selection.
 
-### 方式 B：克隆到开发目录并一键部署（推荐开发者 / Windows）
+### Option B: Developer Clone & Safe Deploy (macOS / Linux / Windows)
 
 ```bash
 git clone https://github.com/TJYYDS/IWDB-plugin.git
@@ -51,70 +143,121 @@ cd IWDB-plugin
 node scripts/deploy.mjs
 ```
 
-> `node scripts/deploy.mjs` 会安全同步运行时文件到 `~/.gemini/config/plugins/iwdb`，**绝不会覆盖**已有数据目录（`$PLUGIN_DATA`）中的个人经验与 SQLite 账本。
+> [!IMPORTANT]
+> `node scripts/deploy.mjs` syncs only runtime code into `~/.gemini/config/plugins/iwdb` (and automatically configures Windows paths). It **never overwrites** your persistent personal experiences or SQLite ledger inside `$PLUGIN_DATA`.
 
 ---
 
-## 快速上手与指令速查
+### 🕹️ Everyday Controls & Sleek 3-Command Menu
 
-所有日常操作（总开关、方案槽切换、数据统计、任务/规则双回收站、`.md` 导入导出）均直接在左侧栏 **IWDB 进化看板** 中完成；对话中仅保留 **3 个** 真正需要 AI 协作或速查的精简指令：
+All routine toggles, slot switches, dual recycle bins, analytics, and `.md` pack imports/exports live inside the sidebar **IWDB Evolution Dashboard**. Your slash menu stays razor-clean with just **3 collaborative commands**:
 
-| 入口 / 手势 / 指令 | 说明 |
+| Gesture / Command | Purpose |
 | :--- | :--- |
-| 左侧栏 **IWDB 进化看板** | 一键开启/暂停 IWDB、切换多方案槽、查看真实增长、管理任务与规则双回收站、导出/导入 `.md` 经验包 |
-| 消息最开头 `++` / `--` 或自然语言打分 | 给上轮 T3 大任务打分归因（支持无空格 `++nice...` 与「打 90 分 / 做得很好 / 方向不对」） |
-| `/iwdb-retro` | 与 AI 对近期高价值 T3 大任务进行深度复盘，提炼真正可复用的工程/创作方法论 |
-| `/iwdb-consolidate` | 让 AI 语义合并冗余规则、审视黄金晋升与自动淘汰清单 |
-| `/iwdb-help` | 在对话中随时重新查看本速查手册 |
+| Sidebar **IWDB Evolution Dashboard** | Master ON/OFF toggle, 5 Profile Slots, Growth Charts, Dual 30-day Recycle Bins, `.md` Pack Export/Import |
+| Start message with `++` / `--` or natural language | Grade the previous T3 big task (supports no-space `++nice...` and phrases like `"score 90"` / `"wrong direction"` — ignores `++`/`--` inside code or lists) |
+| `/iwdb-retro` | Co-review recent high-value T3 tasks with AI and distill reusable cross-project `WHEN → DO / AVOID` rules |
+| `/iwdb-consolidate` | Semantically merge redundant rules, review Golden promotions, and audit quarantined negative-lift entries |
+| `/iwdb-help` | Display the concise quick-reference card anytime inside chat |
 
----
+<br />
 
-## 目录结构
+<h2 id="future-vision--roadmap">🔭 Future Vision &amp; Multi-Agent Roadmap</h2>
+
+> **Core Philosophy**: Your engineering taste, creative standards, and hard-won debugging playbooks should belong to **you** in portable, human-readable local Markdown — never trapped inside a single AI vendor or model session.
+
+Today, **~95% of IWDB** (`src/math/`, `src/db/`, `src/seeds/`, `src/mcp/`, `src/ui/`) is already pure Node.js + standard MCP/MCP Apps and **completely platform-agnostic**. Only the thin ~5% lifecycle hook adapter (`hooks.json` + `src/hooks/`) is specific to Antigravity.
+
+<p align="center">
+  <img src="./docs/images/roadmap-en.png" alt="IWDB Multi-Agent Future Vision and Roadmap" width="100%" />
+</p>
+
+| Phase | Target | Key Deliverables | Status |
+| :--- | :--- | :--- | :---: |
+| **Phase 1** | `v0.4.x` — Antigravity Reference Edition | Per-turn `T1/T2/T3` routing, M1 + 3 AHP priors + Slate Bandit, Native MCP App Dashboard, Dual 30-day Recycle Bins, 5-layer sanitized `iwdb-pack/v2` | ✅ Shipped |
+| **Phase 2** | `v0.5.x` — Multi-Agent Platform Adapters | Decouple the ~5% hook adapter layer to support **Claude Code**, **Cursor**, **OpenAI Codex CLI**, **Gemini CLI**, and any standard **MCP Host** — train once, carry your evolved playbook everywhere | 🚧 Next |
+| **Phase 3** | `v0.6.x` — Open Experience Pack Ecosystem | Community-curated, privacy-audited `.md` packs (Frontend Systems, 3D/Blender, Video Editing, Rust/Go, Product Specs), one-click pack diff/merge, reproducible A/B baseline benchmarks | 🧭 Planned |
+| **Phase 4** | `v1.0` — Multi-Modal Verifiers & Team Baselines | Objective CI / visual-diff / render verification plugins, read-only team rule baselines layered under private personal taste — staying 100% local-first with zero telemetry | 🔭 Vision |
+
+> [!NOTE]
+> Want to help build an adapter for **Claude Code**, **Cursor**, **Codex CLI**, or **Gemini CLI**? Check [docs/EXTENDING.md](./docs/EXTENDING.md) or open an Issue / Pull Request — contributions are warmly welcomed!
+
+<br />
+
+<h2 id="mathematical-model">🧮 Technical Deep-Dives</h2>
+
+<details>
+<summary><strong>📐 Mathematical Model: M1 Geometric Mean, Adaptive AHP, Slate Bandit &amp; Cancellation Exemption</strong></summary>
+
+<br />
+
+- **M1 Weighted Geometric Mean**: Combines 4 normalized channels — User Feedback ($S_{\text{user}}$), Objective Verification ($S_{\text{ver}}$), Execution Efficiency ($S_{\text{eff}}$), and Stability ($S_{\text{stab}}$) — with confidence weighting so a single catastrophic failure drags the score sharply instead of getting masked by linear averaging.
+- **3 Objective AHP Priors + Bayesian Shrinkage**: Pre-calibrated domain matrices for `coding`, `creative`, and `product`. After $\ge 20$ labeled T3 tasks in a domain, weights smoothly adapt via Bayesian shrinkage to match your real priorities without overfitting.
+- **Slate Bandit (Veteran / Trial Slotting)**: Injects `5–8` proven Veteran rules for reliable quality + `1–2` Trial rules for clean causal attribution (capped at `<= 650` tokens). Rules promote to **Golden (`★`)** via Wilson 90% lower-bound win rate across independent sessions, while negative-lift rules are automatically quarantined.
+- **3-Layer Early-Cancel / Typo Exemption**: Aborts under `<12s`, read-only cancellations, or immediate prompt typo rewrites (`similarity >= 55%`) receive **zero penalty**.
+- **5-Layer Privacy Sanitizer (`iwdb-pack/v2`)**: Exports strictly public `*.md` rules (never touching SQLite, workspace-private rules, local paths, API keys, tokens, or emails) with optional domain weight snapshots.
+
+Read the full mathematical specification in [docs/PLAN.md](./docs/PLAN.md).
+
+</details>
+
+<details>
+<summary><strong>🗂️ Repository Architecture (Zero Runtime Dependencies)</strong></summary>
 
 ```text
 .
-├── plugin.json             # Antigravity 插件清单
-├── hooks.json              # SessionStart / PreInvocation / Stop 生命周期钩子
-├── mcp_config.json         # MCP Server 启动配置（跨环境自动探测 Node >= 22.5）
-├── rules/AGENTS.md         # 精简大任务护航规则与静默经验协议
-├── skills/                 # 3 个精简核心斜杠指令（/iwdb-retro, /iwdb-consolidate, /iwdb-help）
+├── plugin.json             # Antigravity plugin manifest
+├── hooks.json              # SessionStart / PreInvocation / Stop lifecycle hooks
+├── mcp_config.json         # Cross-env Node >= 22.5 MCP Stdio server config
+├── rules/AGENTS.md         # Compact big-task guardrails & silent distillation protocol
+├── skills/                 # 3 sleek slash commands (/iwdb-retro, /iwdb-consolidate, /iwdb-help)
 ├── assets/
-│   ├── logo.svg            # 插件图标
-│   └── dashboard.html      # 预构建单文件 MCP App 进化看板（无需 npm install 即可运行）
+│   ├── logo.svg            # Crisp geometric vector plugin icon
+│   └── dashboard.html      # Pre-built single-file MCP App Dashboard (no npm install needed)
 ├── src/
-│   ├── run-node.sh         # 统一跨环境 Node >= 22.5 启动器（Hooks & MCP 共用）
-│   ├── config.mjs          # 默认配置与 3 套客观 AHP 权重先验
-│   ├── seeds/              # 9 条跨领域大师级可进化初始种子
-│   ├── db/                 # SQLite WAL/FTS5、Markdown 双向同步与多方案槽管理
-│   ├── math/               # 复杂度门控、M1 评价、隐式/显式反馈、Bandit、隐私扫描、统计分析
-│   ├── hooks/              # 轻量低延迟 Hook 实现
-│   ├── mcp/                # 零依赖 MCP Stdio Server（支持精确字节帧与 NDJSON）
-│   └── ui/                 # 进化看板前端源码
-├── scripts/                # UI 打包与安全部署脚本
-├── tests/                  # 单元测试、Hook 契约基准与 60 轮闭环进化仿真
-└── docs/                   # 完整方案文档、交互原理流程图与二次扩展指南
+│   ├── run-node.sh         # Unified cross-env Node >= 22.5 launcher (Hooks & MCP)
+│   ├── config.mjs          # Defaults & 3 objective AHP domain weight priors
+│   ├── seeds/              # 9 evolvable cross-domain starter seeds
+│   ├── db/                 # SQLite WAL/FTS5, two-way Markdown sync & multi-slot manager
+│   ├── math/               # T1/T2/T3 router, M1 evaluator, feedback parser, Bandit, privacy & stats
+│   ├── hooks/              # Low-latency lifecycle hook adapters (~5% platform-specific layer)
+│   ├── mcp/                # Zero-dep MCP Stdio Server (UTF-8 byte-accurate framing + NDJSON)
+│   └── ui/                 # Evolution Dashboard source (CSS + JS)
+├── scripts/                # Single-file UI bundler & safe deployer
+├── tests/                  # 28 unit, hook contract, privacy & 60-round evolution simulation tests
+└── docs/                   # Design spec (PLAN.md), interactive flow (iwdb_flow.html), visuals & guide
 ```
+
+</details>
+
+<details>
+<summary><strong>🛠️ Local Development, Verification &amp; CLI Commands</strong></summary>
+
+<br />
+
+Only editing the Dashboard frontend (`src/ui/*`) requires installing `devDependencies` (`esbuild` & `@modelcontextprotocol/ext-apps`). Engine, math, storage, and hook changes require **zero external packages**:
+
+```bash
+npm test              # Run all 28 unit tests, hook contracts & 60-round evolution simulation
+npm run build:ui      # Rebuild single-file assets/dashboard.html (requires npm install)
+npm run deploy        # Rebuild UI and safely deploy to ~/.gemini/config/plugins/iwdb
+npm run doctor        # Verify SQLite WAL, FTS5 index, Markdown sync & seed integrity
+npm run stats         # Print evolution metrics table in terminal
+npm run export        # Export a 5-layer sanitized .md experience pack from CLI
+```
+
+Further reading: [docs/PLAN.md](./docs/PLAN.md) · [docs/EXTENDING.md](./docs/EXTENDING.md) · [docs/iwdb_flow.html](./docs/iwdb_flow.html)
+
+</details>
 
 ---
 
-## 本地开发与验证
+<div align="center">
 
-修改前端看板（`src/ui/*`）才需要安装 `devDependencies`（`esbuild` 与 `@modelcontextprotocol/ext-apps`）；修改引擎或 Hook 无需任何外部依赖：
+<img src="./docs/images/logo.png" alt="IWDB Logo" width="52" />
 
-```bash
-npm test              # 运行全套单元测试、Hook 契约与 60 轮闭环进化仿真
-npm run build:ui      # 重新构建单文件 assets/dashboard.html（需先 npm install）
-npm run deploy        # 构建 UI 并安全同步部署到 ~/.gemini/config/plugins/iwdb
-npm run doctor        # 检查 SQLite WAL、FTS5 索引、Markdown 同步与种子状态
-npm run stats         # 命令行输出进化统计面板
-npm run export        # 命令行脱敏导出经验包
-```
+<p><strong>IWDB — I Will Do Better</strong></p>
+<p><sub>MIT License · Built with zero runtime dependencies &amp; 100% local-first privacy.</sub></p>
+<p><sub>If IWDB makes your AI measurably sharper, consider giving the repo a ⭐ Star!</sub></p>
 
-更多关于设计原理、数学建模与扩展点，请参阅：
-- [docs/PLAN.md](./docs/PLAN.md) — 完整架构与数学评价方案
-- [docs/iwdb_flow.html](./docs/iwdb_flow.html) — 交互式运行原理流程图
-- [docs/EXTENDING.md](./docs/EXTENDING.md) — 配置热更新与二次开发指南
-
-## License
-
-[MIT](./LICENSE)
+</div>

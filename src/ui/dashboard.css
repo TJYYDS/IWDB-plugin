@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --bg: var(--color-background-primary, #ffffff);
   --bg-2: var(--color-background-secondary, #f6f8fa);
   --bg-3: var(--color-background-tertiary, #eef2f6);
@@ -20,6 +21,7 @@
 
 html.dark,
 html[data-theme="dark"] {
+  color-scheme: dark;
   --bg: var(--color-background-primary, #0f172a);
   --bg-2: var(--color-background-secondary, #162033);
   --bg-3: var(--color-background-tertiary, #1e293b);
@@ -61,9 +63,9 @@ body {
 .logo-badge {
   width: 34px; height: 34px; border-radius: 9px;
   background: linear-gradient(135deg, #0ea5e9, #10b981);
-  color: #fff; font-weight: 800; font-size: 12px;
+  color: #fff; font-weight: 800; font-size: 10.5px;
   display: flex; align-items: center; justify-content: center;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.2px;
 }
 .title { font-size: 16px; font-weight: 700; margin: 0; }
 .subtitle { font-size: 12px; color: var(--fg-3); margin: 0; }
@@ -243,6 +245,16 @@ code {
 }
 .input:focus, .select:focus { border-color: var(--accent); }
 .input.wide { flex: 1; min-width: 220px; }
+input[type="file"]::file-selector-button {
+  border: 1px solid var(--border);
+  background: var(--bg-3);
+  color: var(--fg);
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  margin-right: 8px;
+}
 
 .form-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; }
 .chk { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--fg-2); cursor: pointer; }
