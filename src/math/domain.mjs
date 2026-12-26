@@ -14,8 +14,8 @@ const CODING_TOOL_NAMES = new Set([
 const PROMPT_RULES = [
   { domain: 'creative', tag: '3d-modeling', re: /blender|sculta|建模|绑骨|贴图|材质|渲染|骨骼|mesh|rigging|3d模型|shader/i },
   { domain: 'creative', tag: 'video-editing', re: /editroom|剪辑|字幕|调色|转场|时间线|配音|成片|video edit|timeline|caption/i },
-  { domain: 'creative', tag: 'writing', re: /小说|文案|脚本|剧本|大纲|故事|创作|文章|写作|排版|storyboard|copywriting/i },
-  { domain: 'creative', tag: 'design', re: /视觉设计|海报|插画|配色|品牌设计|美术|logo|banner|icon/i },
+  { domain: 'creative', tag: 'writing', re: /小说|文案|脚本|剧本|大纲|故事|创作|文章|写作|排版|readme|文档美化|storyboard|copywriting/i },
+  { domain: 'creative', tag: 'design', re: /视觉设计|海报|插画|配色|品牌设计|美术|logo|banner|icon|设计风格|界面设计|界面风格|看板.*风格|极简风格|美化|排版风格|ui设计|视觉风格/i },
   { domain: 'product', tag: 'product', re: /产品开发|产品设计|prd|原型|交互流程|端到端|mvp|完整应用|全栈项目|需求文档|用户体验|ux/i },
   { domain: 'product', tag: 'gamedev', re: /游戏开发|godot|unity|unreal|关卡|玩法|游戏引擎|gamedev|rpg|fps|game loop/i },
   { domain: 'coding', tag: 'frontend', re: /前端|react|vue|svelte|next\.js|tailwind|css|html|页面|组件|ui界面|vite/i },
@@ -130,24 +130,38 @@ export function detectDomain({ prompt = '', toolNames = [], touchedPaths = [], d
     }
   }
 
-  // Cross-disciplinary combo (frontend + backend + design/creative -> product development!)
-  if ((hasFrontend && hasBackend) || (hasCreativeTools && scores.coding >= 2)) {
-    scores.product += 2.8;
+  // Cross-disciplinary combo: only elevate to `product` when end-to-end fullstack/PRD/UX signals exist,
+  // preserving pure `coding + creative` composite tasks (e.g. code + UI visual redesign) as dual-domain!
+  if (hasFrontend && hasBackend && (tags.has('product') || /全栈|完整应用|端到端|mvp|上线|用户流程/i.test(text))) {
+    scores.product += 2.4;
     tags.add('product');
   }
 
-  // Pick winning domain
+  // Pick primary domain + optional secondary composite domain(s)
+  const ranked = Object.entries(scores).sort((a, b) => b[1] - a[1]);
   let best = fallbackDomain;
   let bestScore = 0;
-  for (const [d, val] of Object.entries(scores)) {
-    if (val > bestScore) {
-      bestScore = val;
-      best = d;
+  if (ranked[0] && ranked[0][1] > 0) {
+    best = ranked[0][0];
+    bestScore = ranked[0][1];
+  }
+
+  // Composite multi-domain detection: include a 2nd domain if it clearly co-occurs (>= 2.0 and >= 40% of primary)
+  const secondaryDomains = [];
+  if (bestScore > 0) {
+    for (const [d, val] of ranked.slice(1)) {
+      if (val >= 2.0 && val >= bestScore * 0.40) {
+        secondaryDomains.push(d);
+        break; // keep at most 1 secondary domain for crisp attribution & UI clarity
+      }
     }
   }
 
   return {
     domain: best,
+    secondaryDomains,
+    domains: [best, ...secondaryDomains],
+    isComposite: secondaryDomains.length > 0,
     subTags: Array.from(tags),
     scores,
     isHeavyIntent: /\/(plan|goal|swarm|boost)|从零|完整项目|重构|大项目|架构设计|全栈|剪辑成片|建模|开发一个|做一个.*(插件|系统|应用|产品|游戏|网站)/i.test(text),

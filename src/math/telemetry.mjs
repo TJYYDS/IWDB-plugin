@@ -317,6 +317,7 @@ export function extractTurnTelemetry(entries, fallbackUserPrompt = '', { nowMs =
 
   return {
     userPrompt,
+    hasNewUserInput: lastUserIdx >= 0,
     modelName,
     invCount,
     toolCount,

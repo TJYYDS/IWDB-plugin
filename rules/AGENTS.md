@@ -8,4 +8,4 @@ Only apply the meta-guardrails below on complex/big projects (coding, creative 3
 
 ## Using Injected `[IWDB Context]`
 - Follow injected `★`/`●`/`◇` DO/AVOID rules silently when they apply to the current task.
-- When `[IWDB Delayed Distill]` appears, call MCP tool `iwdb_record` silently ONLY if there is a concrete, reusable cross-project engineering/creative/product method with explicit `when_condition`, `rule`, and `verify` (strictly NEVER record Q&A pairs like "when user asks X, answer Y", one-off requests, plain praise, or generic truisms; skip silently if none, and never narrate IWDB bookkeeping in your reply).
+- When `[IWDB Delayed Distill]` appears, call MCP tool `iwdb_record` silently ONLY if you can abstract a **high-leverage, cross-project conceptual/workflow/task-allocation/design-standard principle** (same caliber as the 9 starter seeds: clear `when_condition`, reusable `rule`, objective `verify`). Strictly NEVER record Q&A pairs ("when user asks X, reply Y"), narrow single-file/line patches, one-off requests, plain praise, or generic truisms; skip silently if none, and never narrate IWDB bookkeeping in your reply.

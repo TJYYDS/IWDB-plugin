@@ -100,6 +100,9 @@ export class IwdbStore {
       lastTurnReason: row.last_turn_reason || '',
       lastTurnIsMeta: Boolean(row.last_turn_is_meta),
       lastTurnIsFeedbackOnly: Boolean(row.last_turn_is_feedback_only),
+      lastTurnUpgraded: Boolean(row.last_turn_upgraded),
+      lastTurnPromptHash: row.last_turn_prompt_hash || '',
+      secondaryDomains: JSON.parse(row.secondary_domains_json || '[]'),
       subTags: JSON.parse(row.sub_tags_json || '[]'),
       injectedIds: JSON.parse(row.injected_ids_json || '[]'),
     };
@@ -112,6 +115,8 @@ export class IwdbStore {
     const isBigTask = patch.isBigTask !== undefined ? (patch.isBigTask ? 1 : 0) : current.is_big_task;
     const lockedReason = patch.lockedReason !== undefined ? patch.lockedReason : current.locked_reason;
     const domain = patch.domain !== undefined ? patch.domain : current.domain;
+    const secondaryDomainsJson =
+      patch.secondaryDomains !== undefined ? JSON.stringify(patch.secondaryDomains) : (current.secondary_domains_json || '[]');
     const subTagsJson = patch.subTags !== undefined ? JSON.stringify(patch.subTags) : current.sub_tags_json;
     const injectedIdsJson = patch.injectedIds !== undefined ? JSON.stringify(patch.injectedIds) : current.injected_ids_json;
     const baseInjected = patch.baseInjected !== undefined ? (patch.baseInjected ? 1 : 0) : current.base_injected;
@@ -122,20 +127,26 @@ export class IwdbStore {
     const lastTurnIsMeta = patch.lastTurnIsMeta !== undefined ? (patch.lastTurnIsMeta ? 1 : 0) : (current.last_turn_is_meta ?? 0);
     const lastTurnIsFeedbackOnly =
       patch.lastTurnIsFeedbackOnly !== undefined ? (patch.lastTurnIsFeedbackOnly ? 1 : 0) : (current.last_turn_is_feedback_only ?? 0);
+    const lastTurnUpgraded =
+      patch.lastTurnUpgraded !== undefined ? (patch.lastTurnUpgraded ? 1 : 0) : (current.last_turn_upgraded ?? 0);
+    const lastTurnPromptHash =
+      patch.lastTurnPromptHash !== undefined ? patch.lastTurnPromptHash : (current.last_turn_prompt_hash || '');
     const consecutiveRefinements =
       patch.consecutiveRefinements !== undefined ? patch.consecutiveRefinements : current.consecutive_refinements;
 
     this.db.prepare(`
       UPDATE sessions
-      SET is_big_task = ?, locked_reason = ?, domain = ?, sub_tags_json = ?,
+      SET is_big_task = ?, locked_reason = ?, domain = ?, secondary_domains_json = ?, sub_tags_json = ?,
           injected_ids_json = ?, base_injected = ?, last_injected_tokens = ?,
           last_turn_tier = ?, last_turn_reason = ?, last_turn_is_meta = ?, last_turn_is_feedback_only = ?,
+          last_turn_upgraded = ?, last_turn_prompt_hash = ?,
           consecutive_refinements = ?, updated_at = ?
       WHERE conversation_id = ?
     `).run(
       isBigTask,
       lockedReason,
       domain,
+      secondaryDomainsJson,
       subTagsJson,
       injectedIdsJson,
       baseInjected,
@@ -144,6 +155,8 @@ export class IwdbStore {
       lastTurnReason,
       lastTurnIsMeta,
       lastTurnIsFeedbackOnly,
+      lastTurnUpgraded,
+      lastTurnPromptHash,
       consecutiveRefinements,
       now,
       conversationId,
@@ -215,20 +228,21 @@ export class IwdbStore {
     const now = ep.created_at || new Date().toISOString();
     this.db.prepare(`
       INSERT INTO episodes (
-        id, conversation_id, turn_index, workspace_hash, domain, sub_tags_json, user_prompt,
+        id, conversation_id, turn_index, workspace_hash, domain, secondary_domains_json, sub_tags_json, user_prompt,
         tool_count, write_tool_count, asset_count, inv_count, error_count, thrash_count,
         creative_rework_count, verify_actions, cache_ratio, input_tokens, cache_read_tokens,
         output_tokens, total_tokens, iwdb_injected_tokens, model_name, hook_latency_ms,
         duration_sec, complexity, termination_reason, cancel_status, s_user, c_user, s_ver, c_ver,
         s_eff, c_eff, s_stab, c_stab, q_provisional, q_final, confidence, advantage,
         friction_spans_json, highlight_spans_json, injected_ids_json, created_at, finalized_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       ep.conversation_id,
       ep.turn_index ?? 0,
       ep.workspace_hash ?? '',
       ep.domain ?? 'coding',
+      JSON.stringify(ep.secondary_domains || []),
       JSON.stringify(ep.sub_tags || []),
       ep.user_prompt ?? '',
       ep.tool_count ?? 0,
@@ -270,6 +284,73 @@ export class IwdbStore {
       ep.finalized_at ?? null,
     );
     return this.db.prepare(`SELECT * FROM episodes WHERE id = ?`).get(id);
+  }
+
+  // Aggregates a multi-wakeup continuation (e.g. subagent / async task wakeup) into the SAME episode row
+  // so 1 user task strictly produces 1 clean record in the Dashboard.
+  mergeEpisodeContinuation(episodeId, patch) {
+    const cur = this.db.prepare(`SELECT * FROM episodes WHERE id = ?`).get(episodeId);
+    if (!cur) return null;
+    const mergeUnique = (aJson, bArr) => {
+      const a = JSON.parse(aJson || '[]');
+      return JSON.stringify(Array.from(new Set([...a, ...(bArr || [])])).slice(0, 40));
+    };
+    const mergeSpans = (aJson, bArr) => {
+      const a = JSON.parse(aJson || '[]');
+      return JSON.stringify([...a, ...(bArr || [])].slice(-20));
+    };
+    this.db.prepare(`
+      UPDATE episodes
+      SET domain = ?, secondary_domains_json = ?, sub_tags_json = ?,
+          tool_count = ?, write_tool_count = ?, asset_count = ?, inv_count = ?,
+          error_count = ?, thrash_count = ?, creative_rework_count = ?, verify_actions = ?,
+          cache_ratio = ?, input_tokens = ?, cache_read_tokens = ?, output_tokens = ?,
+          total_tokens = ?, iwdb_injected_tokens = ?, hook_latency_ms = ?, duration_sec = ?,
+          complexity = ?, termination_reason = ?, cancel_status = ?,
+          s_user = ?, c_user = ?, s_ver = ?, c_ver = ?, s_eff = ?, c_eff = ?, s_stab = ?, c_stab = ?,
+          q_provisional = ?, confidence = ?, advantage = ?,
+          friction_spans_json = ?, highlight_spans_json = ?, injected_ids_json = ?
+      WHERE id = ?
+    `).run(
+      patch.domain ?? cur.domain,
+      mergeUnique(cur.secondary_domains_json, patch.secondary_domains),
+      mergeUnique(cur.sub_tags_json, patch.sub_tags),
+      patch.tool_count ?? cur.tool_count,
+      patch.write_tool_count ?? cur.write_tool_count,
+      patch.asset_count ?? cur.asset_count,
+      patch.inv_count ?? cur.inv_count,
+      patch.error_count ?? cur.error_count,
+      patch.thrash_count ?? cur.thrash_count,
+      patch.creative_rework_count ?? cur.creative_rework_count,
+      patch.verify_actions ?? cur.verify_actions,
+      patch.cache_ratio ?? cur.cache_ratio,
+      patch.input_tokens ?? cur.input_tokens,
+      patch.cache_read_tokens ?? cur.cache_read_tokens,
+      patch.output_tokens ?? cur.output_tokens,
+      patch.total_tokens ?? cur.total_tokens,
+      patch.iwdb_injected_tokens ?? cur.iwdb_injected_tokens,
+      patch.hook_latency_ms ?? cur.hook_latency_ms,
+      patch.duration_sec ?? cur.duration_sec,
+      patch.complexity ?? cur.complexity,
+      patch.termination_reason ?? cur.termination_reason,
+      patch.cancel_status ?? cur.cancel_status,
+      patch.s_user ?? cur.s_user,
+      patch.c_user ?? cur.c_user,
+      patch.s_ver ?? cur.s_ver,
+      patch.c_ver ?? cur.c_ver,
+      patch.s_eff ?? cur.s_eff,
+      patch.c_eff ?? cur.c_eff,
+      patch.s_stab ?? cur.s_stab,
+      patch.c_stab ?? cur.c_stab,
+      patch.q_provisional ?? cur.q_provisional,
+      patch.confidence ?? cur.confidence,
+      patch.advantage ?? cur.advantage,
+      mergeSpans(cur.friction_spans_json, patch.friction_spans),
+      mergeSpans(cur.highlight_spans_json, patch.highlight_spans),
+      mergeUnique(cur.injected_ids_json, patch.injected_ids),
+      episodeId,
+    );
+    return this.db.prepare(`SELECT * FROM episodes WHERE id = ?`).get(episodeId);
   }
 
   getLatestUnfinalizedEpisode(conversationId) {

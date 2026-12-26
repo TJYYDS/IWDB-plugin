@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { ensureDirectories } from '../config.mjs';
 import { STARTER_SEEDS } from '../seeds/starter-seeds.mjs';
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export function buildBilingualSearchText(parts) {
   const joined = parts.filter(Boolean).join(' ').toLowerCase();
@@ -285,6 +285,9 @@ export function openDatabase(paths, config, { seedOnInit = true } = {}) {
   ensureColumn('sessions', 'last_turn_reason', "TEXT DEFAULT ''");
   ensureColumn('sessions', 'last_turn_is_meta', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('sessions', 'last_turn_is_feedback_only', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('sessions', 'secondary_domains_json', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn('sessions', 'last_turn_prompt_hash', "TEXT DEFAULT ''");
+  ensureColumn('sessions', 'last_turn_upgraded', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('episodes', 'input_tokens', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('episodes', 'cache_read_tokens', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('episodes', 'output_tokens', 'INTEGER NOT NULL DEFAULT 0');
@@ -293,6 +296,7 @@ export function openDatabase(paths, config, { seedOnInit = true } = {}) {
   ensureColumn('episodes', 'model_name', "TEXT DEFAULT ''");
   ensureColumn('episodes', 'hook_latency_ms', 'REAL NOT NULL DEFAULT 0.0');
   ensureColumn('episodes', 'tier', "TEXT NOT NULL DEFAULT 'T3'");
+  ensureColumn('episodes', 'secondary_domains_json', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn('undo_log', 'category', "TEXT NOT NULL DEFAULT 'episode'");
   ensureColumn('undo_log', 'label', "TEXT NOT NULL DEFAULT ''");
 

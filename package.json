@@ -22,6 +22,7 @@
     "doctor": "node src/cli.mjs doctor",
     "stats": "node src/cli.mjs stats",
     "export": "node src/cli.mjs export",
+    "locate": "node scripts/locate.mjs",
     "help": "node src/cli.mjs help"
   },
   "devDependencies": {

@@ -665,8 +665,8 @@ function renderMetricChart(series, mode) {
   }
   const W = 460;
   const H = 180;
-  const padL = 44;
-  const padR = 14;
+  const padL = 52;
+  const padR = 16;
   const padT = 14;
   const padB = 26;
   const plotW = W - padL - padR;
@@ -675,9 +675,12 @@ function renderMetricChart(series, mode) {
 
   const vals = series.map((s) => (mode === 'duration' ? s.durationSec : mode === 'tokens' ? s.totalTokens : s.cachePct));
   const maxVal = mode === 'cache' ? 100 : Math.max(1, ...vals) * 1.15;
-  const xAt = (i) => (n === 1 ? padL + plotW / 2 : padL + (i / (n - 1)) * plotW);
+  const barW = Math.max(4, Math.min(20, (plotW / Math.max(1, n)) * 0.52));
+  const xStart = padL + barW / 2 + 8;
+  const xSpan = Math.max(1, plotW - barW - 14);
+  const xAt = (i) => (n === 1 ? padL + plotW / 2 : xStart + (i / (n - 1)) * xSpan);
   const yAt = (v) => padT + plotH - (Math.max(0, v) / maxVal) * plotH;
-  const color = mode === 'duration' ? '#f59e0b' : mode === 'tokens' ? '#8b5cf6' : '#10b981';
+  const color = mode === 'duration' ? '#e5a96b' : mode === 'tokens' ? '#a78bfa' : '#4ade80';
   const fmtAxis = (v) => (mode === 'tokens' ? fmtTokens(Math.round(v)) : mode === 'cache' ? `${Math.round(v)}%` : `${Math.round(v)}s`);
 
   const gridLines = [0, 0.5, 1]
@@ -686,12 +689,11 @@ function renderMetricChart(series, mode) {
       const y = yAt(v);
       return `
         <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--border)" stroke-width="1" stroke-dasharray="${r === 0 ? '' : '3 3'}" />
-        <text x="${padL - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="var(--fg-3)">${fmtAxis(v)}</text>
+        <text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10" fill="var(--fg-3)">${fmtAxis(v)}</text>
       `;
     })
     .join('');
 
-  const barW = Math.max(4, Math.min(20, (plotW / Math.max(1, n)) * 0.55));
   const bars = series
     .map((s, i) => {
       const x = xAt(i) - barW / 2;
@@ -702,7 +704,7 @@ function renderMetricChart(series, mode) {
     .join('');
 
   const pts = series.map((s, i) => `${xAt(i).toFixed(1)},${yAt(vals[i]).toFixed(1)}`).join(' ');
-  const unitHint = mode === 'duration' ? '越低越快' : mode === 'tokens' ? '越低越省' : '越高越省流';
+  const unitHint = mode === 'duration' ? '客观记录' : mode === 'tokens' ? '客观记录' : '越高越省流';
 
   return `
     <svg class="chart" viewBox="0 0 ${W} ${H}">
@@ -744,21 +746,19 @@ function renderOverview(d) {
   const growthBanner = g.available
     ? `<div class="growth-banner">
         <div>
-          <strong>真实前后期成长对比</strong>
+          <span class="growth-dot"></span><strong>真实前后期成长对比</strong>
           <span class="muted">（前 ${g.earlyCount} 次 vs 近 ${g.recentCount} 次大任务）</span>
         </div>
-        <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:12px;">
+        <div style="display:flex;flex-wrap:wrap;gap:16px;font-size:12px;">
           <span>质量分 ${fmtDelta(g.qualityDeltaPts, ' 分')}</span>
           <span>一次通过 ${fmtDelta(g.firstPassDeltaPts, '%')}</span>
           <span>踩坑率 ${fmtDelta(g.frictionDeltaPts, '%', true)}</span>
-          <span>耗时 ${fmtDelta(g.durationDeltaPct, '%', true)}</span>
-          <span>Token ${fmtDelta(g.tokensDeltaPct, '%', true)}</span>
           <span>缓存命中 ${fmtDelta(g.cacheDeltaPts, '%')}</span>
         </div>
       </div>`
     : `<div class="growth-banner empty">
         <div>
-          <strong>成长对比待解锁（当前槽位已记录 ${s.totalEpisodes} / 4 次大任务）</strong>
+          <span class="growth-dot"></span><strong>成长对比待解锁（当前槽位已记录 ${s.totalEpisodes} / 4 次大任务）</strong>
           <span class="muted"> · 正常跑前后端、建模、剪辑或产品开发等 T3 大任务，满 4 次自动生成前后期对比。</span>
         </div>
       </div>`;
@@ -806,7 +806,7 @@ function renderOverview(d) {
 
       <div class="card">
         <div class="chart-head">
-          <h3 class="chart-title">耗时与 Token 效率追踪</h3>
+          <h3 class="chart-title">耗时与 Token 消耗记录</h3>
           <div class="pill-group">
             <button class="pill ${state.metricMode === 'duration' ? 'active' : ''}" data-metric="duration">耗时(s)</button>
             <button class="pill ${state.metricMode === 'tokens' ? 'active' : ''}" data-metric="tokens">Token</button>
@@ -814,7 +814,7 @@ function renderOverview(d) {
           </div>
         </div>
         ${renderMetricChart(d.series, state.metricMode)}
-        <div id="m-readout" class="chart-readout">${esc(state.hoverM || '对比每次大任务的真实耗时、总 Token 与 Prompt Cache 命中率')}</div>
+        <div id="m-readout" class="chart-readout">${esc(state.hoverM || '客观记录每次大任务的耗时、总 Token 与 Prompt Cache 命中率')}</div>
       </div>
     </div>
   `;
@@ -989,7 +989,11 @@ function renderEpisodes(d) {
         <td><input type="checkbox" data-ep-chk="${esc(r.id)}" ${checked ? 'checked' : ''} aria-label="选择任务 #${r.idx}" /></td>
         <td class="mono">#${r.idx}</td>
         <td class="mono muted">${esc(r.dateShort)}</td>
-        <td>${esc(DOMAIN_LABELS[r.domain] || r.domain)}</td>
+        <td>${esc(DOMAIN_LABELS[r.domain] || r.domain)}${
+          Array.isArray(r.secondaryDomains) && r.secondaryDomains.length > 0
+            ? `<span class="badge composite">+${esc(r.secondaryDomains.map((x) => DOMAIN_LABELS[x] || x).join('/'))}</span>`
+            : ''
+        }</td>
         <td class="mono"><strong>${r.quality}</strong></td>
         <td class="mono muted">${r.subScores.user}/${r.subScores.ver}/${r.subScores.eff}/${r.subScores.stab}</td>
         <td class="mono">${r.durationSec}s</td>
@@ -1220,7 +1224,7 @@ function renderWeights(d) {
             AHP 初始参考: ${(aw.user * 100).toFixed(1)}% / ${(aw.ver * 100).toFixed(1)}% / ${(aw.eff * 100).toFixed(1)}% / ${(aw.stab * 100).toFixed(1)}%
           </div>
           <div style="margin-top:8px;font-size:11px;" class="muted">
-            自适应校准样本进度：${pct}%（满 20 条真实反馈平滑启动贝叶斯收缩）
+            校准样本进度：${pct}%（满 20 条反馈启动贝叶斯收缩）
           </div>
           <div class="bar-track" style="height:6px;">
             <div class="seg-ver" style="width:${pct}%"></div>
@@ -1401,10 +1405,38 @@ function render() {
     <div class="wrap">
       <div class="header">
         <div class="brand">
-          <div class="logo-badge">IWDB</div>
+          <svg class="logo-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" aria-label="IWDB Logo">
+            <defs>
+              <linearGradient id="iwdbBg" x1="16" y1="12" x2="112" y2="116" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#1E293B"/>
+                <stop offset="100%" stop-color="#0B1120"/>
+              </linearGradient>
+              <linearGradient id="iwdbSky" x1="30" y1="86" x2="98" y2="32" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#0284C7"/>
+                <stop offset="55%" stop-color="#38BDF8"/>
+                <stop offset="100%" stop-color="#7DD3FC"/>
+              </linearGradient>
+              <linearGradient id="iwdbEm" x1="98" y1="42" x2="30" y2="96" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#0EA5E9"/>
+                <stop offset="50%" stop-color="#10B981"/>
+                <stop offset="100%" stop-color="#34D399"/>
+              </linearGradient>
+              <linearGradient id="iwdbGold" x1="50" y1="46" x2="78" y2="82" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FEF08A"/>
+                <stop offset="55%" stop-color="#FBBF24"/>
+                <stop offset="100%" stop-color="#F59E0B"/>
+              </linearGradient>
+            </defs>
+            <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#iwdbBg)" stroke="#334155" stroke-width="3"/>
+            <path d="M36 74C32 54 45 38 66 38H88" stroke="url(#iwdbSky)" stroke-width="10" stroke-linecap="round"/>
+            <path d="M77 27L93 38L77 49" stroke="#38BDF8" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M92 54C96 74 83 90 62 90H40" stroke="url(#iwdbEm)" stroke-width="10" stroke-linecap="round"/>
+            <path d="M51 79L35 90L51 101" stroke="#34D399" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M64 49L68.8 59.2L79 64L68.8 68.8L64 79L59.2 68.8L49 64L59.2 59.2Z" fill="url(#iwdbGold)"/>
+          </svg>
           <div>
             <h1 class="title">IWDB 进化看板</h1>
-            <p class="subtitle">I Will Do Better · T1/T2/T3 按轮分级 · 真实质量与效率实测</p>
+            <p class="subtitle">I Will Do Better · T1/T2/T3 按轮分级 · 复合领域与质量实测</p>
           </div>
         </div>
         <div class="controls">

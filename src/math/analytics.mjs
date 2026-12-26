@@ -25,8 +25,8 @@ export function buildDashboardAnalytics(store, { domain = 'all', rangeDays = 0 }
   const params = [];
 
   if (domainFilter) {
-    clauses.push('domain = ?');
-    params.push(domainFilter);
+    clauses.push('(domain = ? OR secondary_domains_json LIKE ?)');
+    params.push(domainFilter, `%"${domainFilter}"%`);
   }
   if (rangeDays && Number(rangeDays) > 0) {
     const cutoff = new Date(Date.now() - Number(rangeDays) * 86400000).toISOString();
@@ -134,6 +134,7 @@ export function buildDashboardAnalytics(store, { domain = 'all', rangeDays = 0 }
       createdAt: e.created_at,
       dateShort: String(e.created_at || '').slice(5, 16).replace('T', ' '),
       domain: e.domain,
+      secondaryDomains: JSON.parse(e.secondary_domains_json || '[]'),
       quality: round(q * 100, 1),
       ma5: round(ma5 * 100, 1),
       durationSec: round(Number(e.duration_sec || 0), 1),

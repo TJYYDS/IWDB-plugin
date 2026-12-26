@@ -263,6 +263,7 @@ const QUESTION_OR_CHAT_NOISE_RE = /([?？]|多久|能不能|可不可以|为什�
 const CONVERSATIONAL_TASK_REQUEST_RE = /(帮我|请帮|给我|教教我|教我|改完|放进\s*github|发\s*github|传\s*github|把.{0,12}(?:删了|删掉|改成|重置|重制)|加一个.*开关|下一步|接下来|顺便|然后把|做\s*0\.\d+)/i;
 const QA_PSEUDO_WHEN_RE = /(用户(?:问|询问|提问|说|提到|发来|咨询)|当用户问|回答.*问题|when\s+user\s+asks?|user\s+asks?)/i;
 const QA_PSEUDO_RULE_RE = /^(?:回答|回复|告诉用户|向用户解释|答复|reply\s+with|answer\s+with|tell\s+the\s+user)/i;
+const NARROW_MICRO_PATCH_RE = /(?:第\s*\d+\s*行|line\s+\d+|把变量\s*[`']?\w+[`']?\s*改成|修复\s*[\w./-]+\.(?:js|ts|mjs|css|py)\s*里的)/i;
 const ACTIONABLE_METHOD_RE = /(不要|别|禁止|避免|必须|始终|优先|先.+再|只用|改用|保持|确保|规范|拆分|检查|校验|验证|测试|对齐|统一|封装|抽离|复用|隔离|限制|never|always|avoid|must|prefer|first.+then|verify|check|enforce|isolate)/i;
 
 export function validateExperienceCandidate({ when_condition, rule, title }) {
@@ -289,6 +290,9 @@ export function validateExperienceCandidate({ when_condition, rule, title }) {
   }
   if (CONVERSATIONAL_TASK_REQUEST_RE.test(cleanRule)) {
     return { valid: false, reason: '检测到单次对话任务指令而非跨项目复用规则，已拦截' };
+  }
+  if (NARROW_MICRO_PATCH_RE.test(cleanRule)) {
+    return { valid: false, reason: '检测到仅限单文件/具体行号的局部补丁，请提炼为跨项目通用的概念性工作流或设计原则' };
   }
   if (cleanWhen.length > 0 && cleanWhen.length < 3) {
     return { valid: false, reason: '触发条件 when 过短' };

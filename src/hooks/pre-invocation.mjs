@@ -1,8 +1,10 @@
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { IwdbStore } from '../db/store.mjs';
 import { detectDomain } from '../math/domain.mjs';
-import { adaptDomainWeights, classifyTurnPre, computeWeightedGeometricScore } from '../math/evaluator.mjs';
+import { adaptDomainWeights, blendDomainWeights, classifyTurnPre, computeWeightedGeometricScore, shouldUpgradeT2ToT3 } from '../math/evaluator.mjs';
+import { extractTurnTelemetry, readTranscriptDelta } from '../math/telemetry.mjs';
 import {
   analyzeImplicitFeedback,
   evaluateCancelExemption,
@@ -11,7 +13,26 @@ import {
   stripLeadingFeedbackClause,
 } from '../math/feedback.mjs';
 import { retrieveExperienceSlate, updateBanditAfterEpisode } from '../math/bandit.mjs';
-import { buildContextInjectionText, buildOnboardingMarkdown, buildStatusBarMarkdown, domainLabel, runHookSafe } from './common.mjs';
+import { buildContextInjectionText, buildOnboardingMarkdown, buildStatusBarMarkdown, buildUpgradeBannerMarkdown, domainLabel, runHookSafe } from './common.mjs';
+
+const SYSTEM_WAKEUP_RE = /^\s*(?:\[Message\]\s+timestamp=|\[Notice\]|<SYSTEM_MESSAGE>)/i;
+
+function hashPrompt(text) {
+  const norm = String(text || '').trim().replace(/\s+/g, ' ');
+  if (!norm) return '';
+  return crypto.createHash('sha1').update(norm).digest('hex').slice(0, 16);
+}
+
+function getEffectiveWeightsForEpisode(store, primaryDomain, secondaryDomains = []) {
+  const wp = store.getWeightProfile(primaryDomain);
+  const primaryW = { user: wp.w_user, ver: wp.w_ver, eff: wp.w_eff, stab: wp.w_stab };
+  const secList = (secondaryDomains || [])
+    .filter((d) => d && d !== primaryDomain)
+    .map((d) => store.getWeightProfile(d))
+    .filter(Boolean)
+    .map((w) => ({ user: w.w_user, ver: w.w_ver, eff: w.w_eff, stab: w.w_stab }));
+  return { wp, baseWeights: blendDomainWeights(primaryW, secList) };
+}
 
 function finalizePreviousTurn(store, session, lastUserInput, { allowNeutralProgression = true } = {}) {
   const prevEp = store.getLatestUnfinalizedEpisode(session.conversation_id);
@@ -19,8 +40,8 @@ function finalizePreviousTurn(store, session, lastUserInput, { allowNeutralProgr
 
   const explicit = parseExplicitPrefixFeedback(lastUserInput);
   const implicit = explicit ? null : analyzeImplicitFeedback(lastUserInput, { allowNeutralProgression });
-  const wp = store.getWeightProfile(prevEp.domain);
-  const baseWeights = { user: wp.w_user, ver: wp.w_ver, eff: wp.w_eff, stab: wp.w_stab };
+  const prevSecondary = JSON.parse(prevEp.secondary_domains_json || '[]');
+  const { wp, baseWeights } = getEffectiveWeightsForEpisode(store, prevEp.domain, prevSecondary);
 
   // Handle PENDING_CANCEL with 3-Layer Cancel Exemption first!
   if (prevEp.cancel_status === 'PENDING_CANCEL') {
@@ -259,9 +280,70 @@ function finalizePreviousTurn(store, session, lastUserInput, { allowNeutralProgr
 }
 
 export function handlePreInvocation(input, overrideDataDir) {
-  // CRITICAL: Short-circuit immediately on every mid-turn tool follow-up (invocationNum > 0)!
-  if (Number(input.invocationNum || 0) > 0) {
-    return {};
+  const invNum = Number(input.invocationNum || 0);
+
+  // Mid-turn T2 -> T3 live upgrade detection (0-Token UI notice, zero Prompt Cache invalidation!):
+  // Only inspects lightweight transcript delta when the active turn started as T2 and has not yet upgraded.
+  if (invNum > 0) {
+    const store = new IwdbStore(overrideDataDir);
+    try {
+      if (!store.config.enabled) return {};
+      const conversationId = input.conversationId || 'default-session';
+      const session = store.getOrCreateSession(conversationId, '');
+      if (session.lastTurnTier !== 'T2' || session.lastTurnUpgraded || session.lastTurnIsMeta || session.lastTurnIsFeedbackOnly) {
+        return {};
+      }
+      const transcriptPath = input.transcriptPath || '';
+      const cursor = store.getCursor(conversationId);
+      const prevOffset = cursor && cursor.transcript_path === transcriptPath ? cursor.byte_offset : 0;
+      const delta = transcriptPath ? readTranscriptDelta(transcriptPath, prevOffset) : { entries: [] };
+      const liveTel = extractTurnTelemetry(delta.entries, input.lastUserInput || '', { nowMs: Date.now() });
+
+      const shouldUpgrade = shouldUpgradeT2ToT3(liveTel, {
+        invocationNum: invNum,
+        preReason: session.lastTurnReason,
+        config: store.config,
+      });
+      if (!shouldUpgrade) return {};
+
+      // Refine primary + composite domains from live touched paths/tools
+      const liveDom = detectDomain({
+        prompt: liveTel.userPrompt || input.lastUserInput || '',
+        toolNames: liveTel.toolNames,
+        touchedPaths: liveTel.touchedPaths,
+        domainExtensions: store.config.domainExtensions,
+        fallbackDomain: session.domain,
+      });
+      const mergedTags = Array.from(new Set([...session.subTags, ...liveDom.subTags]));
+      store.updateSession(conversationId, {
+        domain: liveDom.domain,
+        secondaryDomains: liveDom.secondaryDomains,
+        subTags: mergedTags,
+        lastTurnTier: 'T3',
+        lastTurnReason: 'upgraded_mid_turn',
+        lastTurnUpgraded: true,
+      });
+
+      const upgradeMd = buildUpgradeBannerMarkdown({
+        domain: liveDom.domain,
+        secondaryDomains: liveDom.secondaryDomains,
+        toolCount: liveTel.toolCount,
+        writeToolCount: liveTel.writeToolCount,
+        profile: store.profile,
+      });
+      return {
+        injectSteps: [
+          {
+            systemMessage: {
+              systemMessage: '',
+              metadata: { user_markdown: upgradeMd },
+            },
+          },
+        ],
+      };
+    } finally {
+      store.close();
+    }
   }
 
   const store = new IwdbStore(overrideDataDir);
@@ -274,8 +356,24 @@ export function handlePreInvocation(input, overrideDataDir) {
     const conversationId = input.conversationId || 'default-session';
     const workspacePath = (Array.isArray(input.workspacePaths) && input.workspacePaths[0]) || input.cwd || '';
     const lastUserInput = String(input.lastUserInput || '');
+    const promptHash = hashPrompt(lastUserInput);
 
     let session = store.getOrCreateSession(conversationId, workspacePath);
+
+    // Subagent / async-task wakeup guard:
+    // If Antigravity wakes the agent up with NO new user prompt (same prompt hash or empty input)
+    // while an unfinalized episode for that exact turn is still active, stay 100% silent & avoid double-finalizing!
+    const prevUnfin = store.getLatestUnfinalizedEpisode(conversationId);
+    const isSystemWakeupText = SYSTEM_WAKEUP_RE.test(lastUserInput);
+    const isSameWakeup =
+      isSystemWakeupText ||
+      (Boolean(prevUnfin) &&
+        (!promptHash ||
+          promptHash === session.lastTurnPromptHash ||
+          promptHash === hashPrompt(prevUnfin.user_prompt || '')));
+    if (isSameWakeup) {
+      return {};
+    }
 
     // Optional chat onboarding (off by default in v0.3; first-use guide now opens as a modal inside IWDB Dashboard)
     const preInjectSteps = [];
@@ -301,14 +399,17 @@ export function handlePreInvocation(input, overrideDataDir) {
     });
     const pre = classifyTurnPre(lastUserInput, { domainInfo, session, explicit, taskBody });
 
-    // Record per-turn classification so Stop hook knows exact turn tier
+    // Record per-turn classification so Stop hook & mid-turn T2->T3 detector share exact state
     session = store.updateSession(conversationId, {
       domain: pre.isMetaCommand ? session.domain : domainInfo.domain,
+      secondaryDomains: pre.isMetaCommand ? session.secondaryDomains : domainInfo.secondaryDomains,
       subTags: pre.isMetaCommand ? session.subTags : Array.from(new Set([...session.subTags, ...domainInfo.subTags])),
       lastTurnTier: pre.tier,
       lastTurnReason: pre.reason,
       lastTurnIsMeta: pre.isMetaCommand,
       lastTurnIsFeedbackOnly: pre.isFeedbackOnly,
+      lastTurnUpgraded: false,
+      lastTurnPromptHash: pre.isMetaCommand ? session.lastTurnPromptHash : promptHash,
     });
 
     // CRITICAL: System/meta commands (/compact, /iwdb-*, /help, etc.) NEVER settle pending feedback,
@@ -351,6 +452,7 @@ export function handlePreInvocation(input, overrideDataDir) {
       if (!isBaseline) {
         const res = retrieveExperienceSlate(store.db, {
           domain: session.domain,
+          secondaryDomains: domainInfo.secondaryDomains,
           subTags: domainInfo.subTags.length > 0 ? domainInfo.subTags : session.subTags,
           workspaceHash: session.workspace_hash,
           queryText: pre.taskPrompt || taskBody,
@@ -362,6 +464,7 @@ export function handlePreInvocation(input, overrideDataDir) {
       }
       const sysText = buildContextInjectionText({
         domain: session.domain,
+        secondaryDomains: domainInfo.secondaryDomains,
         subTags: domainInfo.subTags,
         selected,
         piggybackPending: null,
@@ -369,6 +472,7 @@ export function handlePreInvocation(input, overrideDataDir) {
       });
       const barMd = buildStatusBarMarkdown({
         domain: session.domain,
+        secondaryDomains: domainInfo.secondaryDomains,
         injectedCount: selected.length,
         lastScore: settlement?.lastScore ?? null,
         feedbackNote: settlement?.feedbackNote || '',
@@ -393,6 +497,7 @@ export function handlePreInvocation(input, overrideDataDir) {
       if (shouldRetrieve) {
         const res = retrieveExperienceSlate(store.db, {
           domain: session.domain,
+          secondaryDomains: session.secondaryDomains,
           subTags: session.subTags,
           workspaceHash: session.workspace_hash,
           queryText: pre.taskPrompt || lastUserInput,
@@ -432,6 +537,7 @@ export function handlePreInvocation(input, overrideDataDir) {
 
     const sysText = buildContextInjectionText({
       domain: session.domain,
+      secondaryDomains: session.secondaryDomains,
       subTags: session.subTags,
       selected,
       piggybackPending,
@@ -440,6 +546,7 @@ export function handlePreInvocation(input, overrideDataDir) {
 
     const barMd = buildStatusBarMarkdown({
       domain: session.domain,
+      secondaryDomains: session.secondaryDomains,
       injectedCount: selected.length > 0 ? selected.length : session.injectedIds.length,
       lastScore: settlement?.lastScore ?? null,
       feedbackNote: settlement?.feedbackNote || '',

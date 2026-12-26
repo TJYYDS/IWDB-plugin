@@ -140,6 +140,67 @@ export function classifyTurnPre(prompt, { domainInfo = null, session = null, exp
   return { tier: 'T1', reason: 'casual_sleep', isMetaCommand: false, isFeedbackOnly: false, taskPrompt: body };
 }
 
+export const TIER_THRESHOLDS = {
+  // Normal T2 -> T3 mid-turn & post-turn unified upgrade triggers
+  t2UpgradeWriteAndAssets: { writeTools: 2, assets: 2 },
+  t2UpgradeWriteSolo: 3,
+  t2UpgradeCreativeTools: 2,
+  t2UpgradeProdAndWrite: { prodTools: 5, writeTools: 1 },
+  t2UpgradeInvAndTools: { invocationNum: 3, totalTools: 6, writeTools: 1 },
+  // Explicit helper/tutorial T2 -> T3 stricter threshold (only genuine multi-file builds)
+  helperUpgradeWriteAndAssets: { writeTools: 3, assets: 2 },
+};
+
+// Single source of truth for upgrading a T2 turn to T3 (shared by mid-turn PreInvocation and Stop!)
+export function shouldUpgradeT2ToT3(telemetry, { invocationNum = 0, preReason = '', config = {} } = {}) {
+  const writeTools = telemetry.writeToolCount || 0;
+  const prodTools = telemetry.prodToolCount || 0;
+  const assets = telemetry.assetCount || 0;
+  const creativeTools = telemetry.creativeToolCount || 0;
+  const totalTools = telemetry.toolCount || 0;
+  const effInv = Math.max(Number(invocationNum || 0), telemetry.invCount || 0);
+
+  if (preReason === 'helper_or_tutorial') {
+    return (
+      (writeTools >= TIER_THRESHOLDS.helperUpgradeWriteAndAssets.writeTools &&
+        assets >= TIER_THRESHOLDS.helperUpgradeWriteAndAssets.assets) ||
+      creativeTools >= TIER_THRESHOLDS.t2UpgradeCreativeTools
+    );
+  }
+
+  return (
+    (writeTools >= TIER_THRESHOLDS.t2UpgradeWriteAndAssets.writeTools &&
+      assets >= Math.max(2, config.minAssetsForBigTask ?? 2)) ||
+    writeTools >= TIER_THRESHOLDS.t2UpgradeWriteSolo ||
+    creativeTools >= TIER_THRESHOLDS.t2UpgradeCreativeTools ||
+    (prodTools >= Math.max(5, config.minToolsForBigTask ?? 4) && writeTools >= 1) ||
+    (effInv >= TIER_THRESHOLDS.t2UpgradeInvAndTools.invocationNum &&
+      totalTools >= TIER_THRESHOLDS.t2UpgradeInvAndTools.totalTools &&
+      writeTools >= 1)
+  );
+}
+
+// Blends AHP domain weights for composite multi-domain tasks (e.g. 65% primary + 35% secondary)
+export function blendDomainWeights(primaryWeights, secondaryWeightsList = [], primaryRatio = 0.65) {
+  if (!Array.isArray(secondaryWeightsList) || secondaryWeightsList.length === 0) {
+    return { ...primaryWeights };
+  }
+  const secShare = (1 - primaryRatio) / secondaryWeightsList.length;
+  const out = { user: 0, ver: 0, eff: 0, stab: 0 };
+  for (const k of ['user', 'ver', 'eff', 'stab']) {
+    let val = primaryRatio * Number(primaryWeights[k] ?? 0.25);
+    for (const sw of secondaryWeightsList) {
+      val += secShare * Number(sw[k] ?? 0.25);
+    }
+    out[k] = val;
+  }
+  const sum = out.user + out.ver + out.eff + out.stab || 1;
+  for (const k of ['user', 'ver', 'eff', 'stab']) {
+    out[k] = Number((out[k] / sum).toFixed(4));
+  }
+  return out;
+}
+
 export function classifyTurnPost(telemetry, domainInfo, pre = {}, config = {}, session = null) {
   // Never score system/meta commands (/compact, /iwdb-*) or pure feedback turns!
   if (pre.isMetaCommand || pre.isFeedbackOnly) {
@@ -158,9 +219,14 @@ export function classifyTurnPost(telemetry, domainInfo, pre = {}, config = {}, s
     return { tier: pre.tier === 'T2' ? 'T2' : 'T1', shouldScore: false, reason: 'zero_tool_turn' };
   }
 
-  // Explicit T2 helper/tutorial/image-gen/github-push intent stays T2 unless execution genuinely escalated into heavy multi-asset project work
+  // If mid-turn PreInvocation already upgraded T2 -> T3, honor it cleanly for 100% chat/dashboard parity!
+  if (pre.tier === 'T3' && pre.reason === 'upgraded_mid_turn') {
+    return { tier: 'T3', shouldScore: true, reason: 'upgraded_mid_turn' };
+  }
+
+  // Explicit T2 helper/tutorial/image-gen/github-push intent uses unified stricter upgrade gate
   if (pre.tier === 'T2' && pre.reason === 'helper_or_tutorial') {
-    if ((writeTools >= 3 && assets >= 2) || creativeTools >= 2) {
+    if (shouldUpgradeT2ToT3(telemetry, { preReason: 'helper_or_tutorial', config })) {
       return { tier: 'T3', shouldScore: true, reason: 'escalated_heavy_execution' };
     }
     return { tier: 'T2', shouldScore: false, reason: 'helper_or_tutorial_unscored' };
@@ -184,8 +250,8 @@ export function classifyTurnPost(telemetry, domainInfo, pre = {}, config = {}, s
     return { tier: 'T2', shouldScore: false, reason: 'downgraded_light_execution' };
   }
 
-  // Unhinted medium/T2 turn escalated into genuine heavy multi-asset project execution -> promote to T3!
-  if (heavyObserved && (writeTools >= 3 || (writeTools >= 2 && assets >= 2) || creativeTools >= 2)) {
+  // Unhinted medium/T2 turn escalated into genuine heavy multi-asset project execution -> unified upgrade!
+  if (shouldUpgradeT2ToT3(telemetry, { preReason: pre.reason, config })) {
     return { tier: 'T3', shouldScore: true, reason: 'escalated_heavy_execution' };
   }
 

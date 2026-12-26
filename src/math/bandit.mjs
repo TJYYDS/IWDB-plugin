@@ -18,10 +18,18 @@ export function estimateTokens(text) {
   return Math.ceil(cjk * 1.15 + rest / 3.8);
 }
 
-export function computeTagMatchWeight(exp, domain, subTags = []) {
+export function computeTagMatchWeight(exp, domain, subTags = [], secondaryDomains = []) {
   const expTags = JSON.parse(exp.tags_json || '[]').map((t) => String(t).toLowerCase());
   const curTags = subTags.map((t) => String(t).toLowerCase());
-  let weight = exp.domain === domain ? 0.7 : exp.scope === 'global' || exp.domain === 'global' ? 0.55 : 0.25;
+  const secSet = new Set(secondaryDomains || []);
+  let weight =
+    exp.domain === domain
+      ? 0.7
+      : secSet.has(exp.domain)
+        ? 0.62
+        : exp.scope === 'global' || exp.domain === 'global'
+          ? 0.55
+          : 0.25;
   if (expTags.length > 0 && curTags.length > 0) {
     const overlap = curTags.filter((t) => expTags.includes(t)).length;
     if (overlap > 0) {
@@ -63,7 +71,7 @@ function computeDecay(exp, decayLambdaPerDay) {
 // - Exploitation slots: 5-8 proven rules (GOLDEN + high-score ACTIVE), relevance-gated
 // - Exploration slots: 1-2 unproven CANDIDATE rules for clean causal validation
 // - Hard token budget & session-level deduplication (protects Prompt Cache!)
-export function retrieveExperienceSlate(db, { domain, subTags = [], workspaceHash = '', queryText = '', alreadyInjectedIds = [], mode = 'base', config }) {
+export function retrieveExperienceSlate(db, { domain, secondaryDomains = [], subTags = [], workspaceHash = '', queryText = '', alreadyInjectedIds = [], mode = 'base', config }) {
   const isT2Light = mode === 't2_light';
   const excluded = new Set(alreadyInjectedIds || []);
   const maxTotalForTurn = isT2Light
@@ -114,12 +122,28 @@ export function retrieveExperienceSlate(db, { domain, subTags = [], workspaceHas
   const scoredExplore = [];
 
   const isAllDomains = domain === 'all';
+  const secDomains = new Set(Array.isArray(secondaryDomains) ? secondaryDomains : []);
+  const SPECIALIZED_3D_TAGS = ['3d-modeling', 'blender', 'sculta', 'rigging', 'rendering'];
+  const SPECIALIZED_VIDEO_TAGS = ['video-editing', 'editroom', 'timeline', 'captions', 'grade'];
+
   for (const exp of candidates) {
     if (excluded.has(exp.id)) continue;
 
     const expTags = JSON.parse(exp.tags_json || '[]').map((t) => String(t).toLowerCase());
     const curTags = (subTags || []).map((t) => String(t).toLowerCase());
     const tagHits = curTags.filter((t) => expTags.includes(t)).length;
+
+    // Strict specialized-pipeline shield: NEVER inject 3D/Blender or Video/EditRoom rules
+    // unless the current turn actually involves 3D or Video (even inside creative UI/writing tasks!)
+    if (!isAllDomains && !exp.pinned) {
+      const expIs3D = expTags.some((t) => SPECIALIZED_3D_TAGS.includes(t));
+      const curIs3D = curTags.some((t) => SPECIALIZED_3D_TAGS.includes(t));
+      if (expIs3D && !curIs3D) continue;
+
+      const expIsVideo = expTags.some((t) => SPECIALIZED_VIDEO_TAGS.includes(t));
+      const curIsVideo = curTags.some((t) => SPECIALIZED_VIDEO_TAGS.includes(t));
+      if (expIsVideo && !curIsVideo) continue;
+    }
 
     const domainMatch =
       exp.scope === 'workspace' && exp.workspace_hash === workspaceHash
@@ -128,9 +152,11 @@ export function retrieveExperienceSlate(db, { domain, subTags = [], workspaceHas
           ? 0.8
           : exp.domain === domain
             ? 0.85
-            : exp.scope === 'global' || exp.domain === 'global'
-              ? 0.72
-              : 0.08;
+            : secDomains.has(exp.domain)
+              ? 0.78
+              : exp.scope === 'global' || exp.domain === 'global'
+                ? 0.72
+                : 0.08;
 
     const tagBonus = curTags.length > 0 ? Math.min(0.35, tagHits * 0.20) : 0.05;
     const ftsSim = ftsScoreMap.get(exp.id) || 0;
@@ -138,9 +164,6 @@ export function retrieveExperienceSlate(db, { domain, subTags = [], workspaceHas
 
     // Relevance gate: never pad slots with irrelevant cross-domain rules!
     if (relevance < config.minRelevanceScore && !exp.pinned) continue;
-    // Strict cross-domain shield: do not leak specialized video/3D rules into coding turns unless explicitly tagged (bypassed for cross-domain recall)
-    const isSpecializedMedia = expTags.some((t) => ['3d-modeling', 'blender', 'sculta', 'video-editing', 'editroom'].includes(t));
-    if (!isAllDomains && isSpecializedMedia && domain !== 'creative' && tagHits === 0 && !exp.pinned) continue;
     if (!isAllDomains && domainMatch < 0.2 && ftsSim < 0.65 && !exp.pinned) continue;
 
     const mu = exp.alpha / (exp.alpha + exp.beta);
@@ -154,7 +177,7 @@ export function retrieveExperienceSlate(db, { domain, subTags = [], workspaceHas
       ...exp,
       relevance: Number(relevance.toFixed(3)),
       rankScore: Number(rankScore.toFixed(4)),
-      matchWeight: computeTagMatchWeight(exp, domain, subTags),
+      matchWeight: computeTagMatchWeight(exp, domain, subTags, secondaryDomains),
       slotType: exp.state === 'CANDIDATE' ? 'exploration' : 'exploitation',
     };
 
@@ -219,6 +242,7 @@ export function updateBanditAfterEpisode(db, { episode, qFinal, confidence, base
   const reward = sigmoid(config.advantageKappa * advantage);
   const eta = isExplicit ? config.etaExplicit : config.etaImplicit;
   const subTags = JSON.parse(episode.sub_tags_json || '[]');
+  const secondaryDomains = JSON.parse(episode.secondary_domains_json || '[]');
 
   const snapshots = [];
   const updatedIds = [];
@@ -245,7 +269,7 @@ export function updateBanditAfterEpisode(db, { episode, qFinal, confidence, base
       pinned: exp.pinned,
     });
 
-    const matchWeight = computeTagMatchWeight(exp, episode.domain, subTags);
+    const matchWeight = computeTagMatchWeight(exp, episode.domain, subTags, secondaryDomains);
     const step = eta * clamp(confidence, 0.15, 1.0) * (matchWeight / Math.sqrt(kEff));
 
     const newAlpha = exp.alpha + step * reward;

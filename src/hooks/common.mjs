@@ -24,6 +24,12 @@ export function domainLabel(domain) {
   return map[domain] || domain || '工程代码';
 }
 
+export function formatDomainComposite(domain, secondaryDomains = []) {
+  const sec = Array.isArray(secondaryDomains) ? secondaryDomains.filter((d) => d && d !== domain) : [];
+  if (sec.length === 0) return domainLabel(domain);
+  return `${domainLabel(domain)} + ${sec.map(domainLabel).join(' + ')}`;
+}
+
 export function buildOnboardingMarkdown() {
   return [
     '### IWDB (I Will Do Better) v0.4.1 · 速查手册',
@@ -40,7 +46,7 @@ export function buildOnboardingMarkdown() {
   ].join('\n');
 }
 
-export function buildStatusBarMarkdown({ domain, injectedCount, lastScore = null, feedbackNote = '', extraHint = '', profile = null, tier = 'T3' }) {
+export function buildStatusBarMarkdown({ domain, secondaryDomains = [], injectedCount, lastScore = null, feedbackNote = '', extraHint = '', profile = null, tier = 'T3' }) {
   const isBaseline = profile && profile.mode === 'baseline';
   const slotTag = profile && profile.id !== 'default' ? ` [${profile.name}]` : '';
   const tierTag = tier === 'T1' ? ' · T1 休眠' : tier === 'T2' ? ' · T2 轻增益' : ' · T3 大任务';
@@ -48,7 +54,7 @@ export function buildStatusBarMarkdown({ domain, injectedCount, lastScore = null
   if (tier === 'T1') {
     parts.push('0 注入 · 不计分');
   } else {
-    parts.push(domainLabel(domain));
+    parts.push(formatDomainComposite(domain, secondaryDomains));
     if (isBaseline && tier === 'T3') {
       parts.push('空白对照组（仅采数，未注入经验）');
     } else if (tier === 'T2' && injectedCount > 0) {
@@ -66,12 +72,21 @@ export function buildStatusBarMarkdown({ domain, injectedCount, lastScore = null
   return `> ${parts.join(' · ')}`;
 }
 
-export function buildContextInjectionText({ domain, subTags = [], selected = [], piggybackPending = null, tier = 'T3' }) {
+// Zero-token mid-turn escalation notice shown in chat when a T2 turn crosses the T3 tool threshold.
+export function buildUpgradeBannerMarkdown({ domain, secondaryDomains = [], toolCount = 0, writeToolCount = 0, profile = null }) {
+  const slotTag = profile && profile.id !== 'default' ? ` [${profile.name}]` : '';
+  const domText = formatDomainComposite(domain, secondaryDomains);
+  const stats = writeToolCount > 0 ? `写入 ${writeToolCount} 次 / 共 ${toolCount} 次工具调用` : `共 ${toolCount} 次工具调用`;
+  return `> **IWDB${slotTag} · T2 → T3 已自动升级** · ${domText} · ${stats}，本轮已切入大任务全量闭环评估（0 Token · 不打断缓存）`;
+}
+
+export function buildContextInjectionText({ domain, secondaryDomains = [], subTags = [], selected = [], piggybackPending = null, tier = 'T3' }) {
   const lines = [];
   if (selected.length > 0) {
+    const domStr = secondaryDomains && secondaryDomains.length > 0 ? `${domain}+${secondaryDomains.join('+')}` : domain;
     const tagStr = subTags.length > 0 ? ` | tags:${subTags.slice(0, 4).join(',')}` : '';
     const modeLabel = tier === 'T2' ? 'T2-Light' : 'T3';
-    lines.push(`[IWDB Context | ${modeLabel} | domain:${domain}${tagStr}]`);
+    lines.push(`[IWDB Context | ${modeLabel} | domain:${domStr}${tagStr}]`);
     for (const item of selected) {
       lines.push(item.telegraph);
     }
@@ -80,7 +95,7 @@ export function buildContextInjectionText({ domain, subTags = [], selected = [],
   if (piggybackPending) {
     lines.push('');
     lines.push(
-      `[IWDB Delayed Distill | ep:${piggybackPending.episode_id} | hint:${piggybackPending.kind_hint}] 上轮大任务存在可复盘信号（${piggybackPending.reason || '高信息增益'}；证据：${piggybackPending.evidence_summary || '见上轮轨迹'}）。仅当存在能跨项目实质提升交付质量或效率的具体方法论时，才静默调用 MCP 工具 iwdb_record 入库（严禁记录「当用户问某问题时回答某内容」、一次性需求或空话；若无可复用方法论请直接跳过，切勿在回复正文提及记账过程）${piggybackPending.draft_experience_id ? `（可精修草稿 ${piggybackPending.draft_experience_id}）` : ''}。`,
+      `[IWDB Delayed Distill | ep:${piggybackPending.episode_id} | hint:${piggybackPending.kind_hint}] 上轮大任务存在可复盘信号（${piggybackPending.reason || '高信息增益'}；证据：${piggybackPending.evidence_summary || '见上轮轨迹'}）。仅当能抽象出**跨项目通用、概念性/工作流/任务拆解/视觉设计准则级别**的方法论（参考初始 9 条种子风格：明确 WHEN 场景 -> 可复用 DO/AVOID 原则 -> VERIFY 验收）时，才静默调用 iwdb_record 入库；严禁记录单文件补丁细节、问答模板、普通夸赞或空话，若无高价值通用方法论请直接跳过，切勿在正文提及记账。${piggybackPending.draft_experience_id ? `（可精修草稿 ${piggybackPending.draft_experience_id}）` : ''}`,
     );
   }
 
