@@ -52,13 +52,13 @@ export function buildStatusBarMarkdown({ domain, secondaryDomains = [], injected
   const tierTag = tier === 'T1' ? ' · T1 休眠' : tier === 'T2' ? ' · T2 轻增益' : ' · T3 大任务';
   const parts = [`**IWDB${slotTag}${tierTag}**`];
   if (tier === 'T1') {
-    parts.push('0 注入 · 不计分');
+    parts.push('0 注入');
   } else {
     parts.push(formatDomainComposite(domain, secondaryDomains));
     if (isBaseline && tier === 'T3') {
       parts.push('空白对照组（仅采数，未注入经验）');
     } else if (tier === 'T2' && injectedCount > 0) {
-      parts.push(`引用 ${injectedCount} 条经验（不计分）`);
+      parts.push(`引用 ${injectedCount} 条经验`);
     } else if (injectedCount > 0) {
       parts.push(`护航 ${injectedCount} 条经验`);
     }
