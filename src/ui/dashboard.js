@@ -19,6 +19,7 @@ const state = {
   selectedExpTrashIds: new Set(),
   confirmEmptyTrash: false,
   confirmEmptyExpTrash: false,
+  confirmResetProfile: false,
   toast: '',
   hoverQ: '',
   hoverM: '',
@@ -184,11 +185,29 @@ async function switchProfile(profileId) {
     state.confirmEmptyTrash = false;
     state.confirmEmptyExpTrash = false;
     state.confirmDeleteSlot = false;
+    state.confirmResetProfile = false;
     state.showRenameSlot = false;
     state.toast = `已切换至方案槽「${res.name}」（下一轮对话自动生效，无需重启）`;
     await fetchDashboardData();
   } else {
     state.toast = `切换失败：${res?.error || ''}`;
+    render();
+  }
+}
+
+async function resetCurrentProfile() {
+  const activeName = state.data?.activeProfile?.name || '当前方案槽';
+  const res = await callDashTool({ action: 'reset_profile', reseed: true });
+  state.confirmResetProfile = false;
+  if (res?.ok) {
+    state.selectedEpisodeIds.clear();
+    state.selectedTrashIds.clear();
+    state.selectedExpIds.clear();
+    state.selectedExpTrashIds.clear();
+    state.toast = `已将「${activeName}」重置为初始状态：仅保留 ${res.seededCount ?? 9} 条内置初始经验，任务明细与回收站已全部清空`;
+    await fetchDashboardData();
+  } else {
+    state.toast = `重置失败：${res?.error || ''}`;
     render();
   }
 }
@@ -1368,6 +1387,27 @@ function renderShareTab(d) {
           </table>
         </div>
       </div>
+
+      <!-- 5. Reset Current Profile Slot to Factory Initial State (9 Built-in Seeds) -->
+      <div class="card">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+          <div>
+            <h3 class="chart-title">5. 重置当前方案槽（恢复初始状态）</h3>
+            <div class="muted" style="font-size:11.5px;margin-top:3px;">
+              清空当前方案槽「<strong>${esc(d.activeProfile?.name || '主力槽')}</strong>」的所有任务记录、双回收站、月度归档与自增经验，恢复 AHP 初始权重并仅保留 9 条内置初始经验（不影响其他方案槽）。
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            ${
+              state.confirmResetProfile
+                ? `<span style="font-size:11.5px;color:var(--err);font-weight:600;">二次确认：此操作不可撤销</span>
+                   <button class="btn danger sm" id="btn-confirm-reset-profile">确认永久重置</button>
+                   <button class="btn sm" id="btn-cancel-reset-profile">取消</button>`
+                : `<button class="btn danger-ghost sm" id="btn-reset-profile">↺ 重置为初始状态</button>`
+            }
+          </div>
+        </div>
+      </div>
     </div>
   `;
 }
@@ -1801,6 +1841,16 @@ function render() {
   document.getElementById('btn-export-csv')?.addEventListener('click', () => exportBenchmark('csv'));
   document.getElementById('btn-export-json')?.addEventListener('click', () => exportBenchmark('json'));
   document.getElementById('btn-reshow-onboard')?.addEventListener('click', resetOnboarding);
+
+  document.getElementById('btn-reset-profile')?.addEventListener('click', () => {
+    state.confirmResetProfile = true;
+    render();
+  });
+  document.getElementById('btn-cancel-reset-profile')?.addEventListener('click', () => {
+    state.confirmResetProfile = false;
+    render();
+  });
+  document.getElementById('btn-confirm-reset-profile')?.addEventListener('click', resetCurrentProfile);
 
   // Chart point hover readouts
   root.querySelectorAll('.q-dot').forEach((el) => {

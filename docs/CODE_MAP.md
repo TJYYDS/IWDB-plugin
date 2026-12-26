@@ -66,12 +66,12 @@ node scripts/locate.mjs --refresh   # 改动代码后自动刷新本文件精确
 | 文件 | 符号 / 锚点 | 精确行号 | 职责 |
 | :--- | :--- | :--- | :--- |
 | `src/ui/dashboard.css` | 整文件 | `L1-L383 (共 383 行)` | 极简暗色/亮色主题变量、卡片与导航胶囊样式 |
-| `src/ui/dashboard.js` | `renderOverview` | `L720-L821 (共 1883 行)` | 成长总览（对比条、KPI 卡片与双图表） |
-| `src/ui/dashboard.js` | `renderEpisodes` | `L823-L1027 (共 1883 行)` | 任务明细表、复合领域徽章与 30 天回收站 |
-| `src/ui/dashboard.js` | `renderExperiences` | `L1029-L1193 (共 1883 行)` | 经验规则卡片与经验回收站 |
-| `src/ui/dashboard.js` | `renderWeights` | `L1195-L1246 (共 1883 行)` | AHP 四色权重对比卡片 |
-| `src/ui/dashboard.js` | `renderShareTab` | `L1248-L1373 (共 1883 行)` | 多方案槽与 5 层脱敏 .md 导入导出 |
-| `src/ui/dashboard.js` | `render` | `L143-L157 (共 1883 行)` | 看板顶栏、内联 Logo SVG 与总开关 |
+| `src/ui/dashboard.js` | `renderOverview` | `L739-L840 (共 1933 行)` | 成长总览（对比条、KPI 卡片与双图表） |
+| `src/ui/dashboard.js` | `renderEpisodes` | `L842-L1046 (共 1933 行)` | 任务明细表、复合领域徽章与 30 天回收站 |
+| `src/ui/dashboard.js` | `renderExperiences` | `L1048-L1212 (共 1933 行)` | 经验规则卡片与经验回收站 |
+| `src/ui/dashboard.js` | `renderWeights` | `L1214-L1265 (共 1933 行)` | AHP 四色权重对比卡片 |
+| `src/ui/dashboard.js` | `renderShareTab` | `L1267-L1413 (共 1933 行)` | 多方案槽与 5 层脱敏 .md 导入导出 |
+| `src/ui/dashboard.js` | `render` | `L144-L158 (共 1933 行)` | 看板顶栏、内联 Logo SVG 与总开关 |
 | `scripts/build-ui.mjs` | 整文件 | `L1-L49 (共 49 行)` | 单文件 assets/dashboard.html 打包脚本 |
 
 ## SQLite 存储、双回收站、多方案槽与脱敏导入导出 (`storage`)
