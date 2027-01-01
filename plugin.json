@@ -1,7 +1,7 @@
 {
   "name": "iwdb",
   "displayName": "IWDB — I Will Do Better",
-  "version": "0.4.1",
+  "version": "0.4.3",
   "description": "Lightweight self-evolving experience & mathematical evaluation plugin for Antigravity with per-turn T1/T2/T3 routing, a master ON/OFF toggle, dual Recycle Bins, and an interactive MCP App Growth & Telemetry Dashboard.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

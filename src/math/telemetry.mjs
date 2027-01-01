@@ -175,7 +175,9 @@ export function extractTurnTelemetry(entries, fallbackUserPrompt = '', { nowMs =
   const toolNames = [];
   const touchedPaths = new Set();
   const fileEditCounts = new Map();
+  const postErrorFileEditCounts = new Map();
   const creativeOpCounts = new Map();
+  let hasSeenError = false;
   const frictionSpans = [];
   const highlightSpans = [];
 
@@ -217,6 +219,9 @@ export function extractTurnTelemetry(entries, fallbackUserPrompt = '', { nowMs =
           touchedPaths.add(p);
           if (isWriteOrMutatingTool(name)) {
             fileEditCounts.set(p, (fileEditCounts.get(p) || 0) + 1);
+            if (hasSeenError) {
+              postErrorFileEditCounts.set(p, (postErrorFileEditCounts.get(p) || 0) + 1);
+            }
           }
         }
 
@@ -245,6 +250,7 @@ export function extractTurnTelemetry(entries, fallbackUserPrompt = '', { nowMs =
       const failed = entry.status === 'ERROR' || entry.status === 'FAILED' || bodyIndicatesError;
 
       if (failed) {
+        hasSeenError = true;
         errorCount++;
         consecutiveErrors++;
         if (errorBurstStart === null) errorBurstStart = entry.step_index ?? tc.stepIndex;
@@ -281,11 +287,18 @@ export function extractTurnTelemetry(entries, fallbackUserPrompt = '', { nowMs =
     });
   }
 
+  // Only count genuine error-driven thrashing (repeatedly patching the same file AFTER errors)
+  // or extreme blind re-editing (>=6 edits to the exact same file in one turn).
+  // Normal 3-4 step incremental authoring with 0 errors is NOT thrashing!
   let thrashCount = 0;
   for (const [filePath, count] of fileEditCounts.entries()) {
-    if (count > 2) {
-      thrashCount += count - 2;
-      frictionSpans.push({ type: 'file_thrashing', target: filePath, edits: count });
+    const postErrCount = postErrorFileEditCounts.get(filePath) || 0;
+    if (postErrCount >= 3) {
+      thrashCount += postErrCount - 2;
+      frictionSpans.push({ type: 'error_driven_thrashing', target: filePath, edits: postErrCount });
+    } else if (count >= 6) {
+      thrashCount += count - 5;
+      frictionSpans.push({ type: 'excessive_file_rework', target: filePath, edits: count });
     }
   }
 
@@ -344,4 +357,31 @@ export function extractTurnTelemetry(entries, fallbackUserPrompt = '', { nowMs =
     highlightSpans,
     trailingError: consecutiveErrors > 0,
   };
+}
+
+// Compact human-readable execution trajectory summary for LLM delayed distillation (0-bloat factual evidence).
+export function formatTrajectoryEvidence({ toolCount = 0, writeToolCount = 0, verifyActions = 0, verifyPassed = 0, verifyFailed = 0, errorCount = 0, thrashCount = 0, creativeReworkCount = 0, frictionSpans = [], highlightSpans = [], durationSec = 0 } = {}) {
+  const parts = [`工具${toolCount}次(写${writeToolCount}/验${verifyActions})`];
+  if (verifyPassed > 0 || verifyFailed > 0) {
+    parts.push(`验证${verifyPassed}通${verifyFailed}败`);
+  }
+  if (errorCount > 0) parts.push(`报错${errorCount}次`);
+  if (thrashCount > 0) parts.push(`错后返修${thrashCount}次`);
+  if (creativeReworkCount > 0) parts.push(`创作重做${creativeReworkCount}次`);
+  if (durationSec > 0) parts.push(`耗时${Math.round(durationSec)}s`);
+  if (Array.isArray(frictionSpans) && frictionSpans.length > 0) {
+    const fLabels = frictionSpans
+      .slice(0, 2)
+      .map((f) => (f.tool ? `${f.type}(${f.tool})` : f.type))
+      .join(',');
+    parts.push(`摩擦:${fLabels}`);
+  }
+  if (Array.isArray(highlightSpans) && highlightSpans.length > 0) {
+    const hLabels = highlightSpans
+      .slice(0, 2)
+      .map((h) => h.type)
+      .join(',');
+    parts.push(`亮点:${hLabels}`);
+  }
+  return parts.join(' · ');
 }

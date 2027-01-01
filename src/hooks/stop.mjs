@@ -2,7 +2,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { IwdbStore } from '../db/store.mjs';
 import { detectDomain } from '../math/domain.mjs';
-import { extractTurnTelemetry, readTranscriptDelta } from '../math/telemetry.mjs';
+import { extractTurnTelemetry, formatTrajectoryEvidence, readTranscriptDelta } from '../math/telemetry.mjs';
 import {
   blendDomainWeights,
   classifyTurnPost,
@@ -277,20 +277,26 @@ export function handleStop(input, overrideDataDir) {
       return {};
     }
 
-    // 4. Information Gain Gate: queue pending distillation ONLY for high-friction or high-value tasks (never on baseline slots)
+    // 4. Information Gain Gate: queue trajectory-grounded distillation ONLY on real friction or genuine high-complexity breakthroughs
     const isBaseline = store.profile?.mode === 'baseline';
-    const hasFriction = telemetry.frictionSpans.length > 0 || telemetry.trailingError || telemetry.errorCount >= 2;
-    const hasCleanWin = telemetry.highlightSpans.length > 0 && complexity >= 0.45;
-    const highValue = hasFriction || hasCleanWin || complexity >= 0.58;
+    const hasFriction =
+      effectiveTelemetry.errorCount >= 2 ||
+      effectiveTelemetry.thrashCount > 0 ||
+      effectiveTelemetry.creativeReworkCount >= 2 ||
+      effectiveTelemetry.trailingError;
+    const hasCleanBreakthrough =
+      !hasFriction &&
+      effectiveTelemetry.errorCount === 0 &&
+      complexity >= 0.55 &&
+      scored.score >= 0.84 &&
+      effectiveTelemetry.verifyActions > 0;
 
-    if (!isBaseline && highValue && cancelStatus !== 'PENDING_CANCEL') {
+    if (!isBaseline && (hasFriction || hasCleanBreakthrough) && cancelStatus !== 'PENDING_CANCEL') {
       const kindHint = hasFriction ? 'AVOID' : 'DO';
       const reason = hasFriction
-        ? `检测到局部摩擦(${telemetry.frictionSpans.map((f) => f.type).join(',') || '报错'})`
-        : `高复杂度大任务高质量交付(暂定分 ${Math.round(scored.score * 100)})`;
-      const summary = hasFriction
-        ? JSON.stringify(telemetry.frictionSpans.slice(0, 3))
-        : JSON.stringify(telemetry.highlightSpans.slice(0, 2));
+        ? `执行过程出现报错/返修摩擦(${effectiveTelemetry.errorCount}次报错)`
+        : `高复杂度大任务零报错突破(暂定分 ${Math.round(scored.score * 100)})`;
+      const summary = formatTrajectoryEvidence(effectiveTelemetry);
 
       store.enqueuePendingDistill({
         episode_id: ep.id,
@@ -298,14 +304,14 @@ export function handleStop(input, overrideDataDir) {
         domain: session.domain,
         kind_hint: kindHint,
         reason,
-        evidence_summary: summary.slice(0, 200),
+        evidence_summary: summary.slice(0, 220),
       });
 
       // Only force continuation if user explicitly opted into distillMode="stop-auto"
       if (store.config.distillMode === 'stop-auto' && !continuationActive) {
         return {
           decision: 'continue',
-          reason: `[IWDB Auto-Distill] 本轮高价值大任务（${reason}），请静默调用一次 MCP iwdb_record 沉淀 1 条结构化 ${kindHint} 经验后结束。`,
+          reason: `[IWDB Auto-Distill] 本轮高价值大任务（${reason}；轨迹：${summary}），仅当能抽象出跨项目方法论时静默调用一次 iwdb_record，否则直接结束。`,
         };
       }
     }

@@ -141,7 +141,12 @@ export function classifyTurnPre(prompt, { domainInfo = null, session = null, exp
 }
 
 export const TIER_THRESHOLDS = {
-  // Normal T2 -> T3 mid-turn & post-turn unified upgrade triggers
+  // T1 -> T2 mid-turn live escalation triggers (when a short confirmation like "一次到位" starts real tool work)
+  t1UpgradeWriteTools: 1,
+  t1UpgradeCreativeTools: 1,
+  t1UpgradeProdTools: 2,
+  t1UpgradeTotalTools: 3,
+  // Normal T1/T2 -> T3 mid-turn & post-turn unified upgrade triggers
   t2UpgradeWriteAndAssets: { writeTools: 2, assets: 2 },
   t2UpgradeWriteSolo: 3,
   t2UpgradeCreativeTools: 2,
@@ -150,6 +155,22 @@ export const TIER_THRESHOLDS = {
   // Explicit helper/tutorial T2 -> T3 stricter threshold (only genuine multi-file builds)
   helperUpgradeWriteAndAssets: { writeTools: 3, assets: 2 },
 };
+
+// Mid-turn T1 -> T2 live upgrade check: catches short confirmations ("一次到位", "动手吧") once real tool work begins
+export function shouldUpgradeT1ToT2(telemetry, { invocationNum = 0 } = {}) {
+  const writeTools = telemetry.writeToolCount || 0;
+  const prodTools = telemetry.prodToolCount || 0;
+  const creativeTools = telemetry.creativeToolCount || 0;
+  const totalTools = telemetry.toolCount || 0;
+  const effInv = Math.max(Number(invocationNum || 0), telemetry.invCount || 0);
+
+  return (
+    writeTools >= TIER_THRESHOLDS.t1UpgradeWriteTools ||
+    creativeTools >= TIER_THRESHOLDS.t1UpgradeCreativeTools ||
+    prodTools >= TIER_THRESHOLDS.t1UpgradeProdTools ||
+    (effInv >= 2 && totalTools >= TIER_THRESHOLDS.t1UpgradeTotalTools)
+  );
+}
 
 // Single source of truth for upgrading a T2 turn to T3 (shared by mid-turn PreInvocation and Stop!)
 export function shouldUpgradeT2ToT3(telemetry, { invocationNum = 0, preReason = '', config = {} } = {}) {

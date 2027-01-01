@@ -78,7 +78,7 @@ test('Transient shortcut filter and anti-truism validator block garbage rules', 
   );
 });
 
-test('Explicit -- note drafts rule with 0 tokens and /iwdb-undo cleanly reverses everything', () => {
+test('Explicit -- settles Bandit + queues trajectory-grounded distill (zero raw explicit_draft) and /iwdb-undo cleanly reverses everything', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iwdb-undo-'));
   try {
     const store = new IwdbStore(tmpDir);
@@ -115,8 +115,13 @@ test('Explicit -- note drafts rule with 0 tokens and /iwdb-undo cleanly reverses
     const afterSeed = store2.db.prepare(`SELECT alpha, beta, exposures FROM experiences WHERE id = 'SEED-V02'`).get();
     assert.equal(afterSeed.exposures, beforeSeed.exposures + 1);
     assert.ok(afterSeed.beta > beforeSeed.beta);
+    // v0.4.3: hooks NEVER verbatim-copy raw chat into experiences (explicit_draft permanently removed)
     const draft = store2.db.prepare(`SELECT * FROM experiences WHERE origin = 'explicit_draft'`).get();
-    assert.ok(draft, 'Expected 0-token explicit DRAFT rule to be created');
+    assert.equal(draft, undefined, 'Hooks must never create raw explicit_draft experiences');
+    const pending = store2.db.prepare(`SELECT * FROM pending_distill WHERE conversation_id = ?`).get(convId);
+    assert.ok(pending, 'Expected trajectory-grounded pending_distill item to be queued on --');
+    assert.equal(pending.kind_hint, 'AVOID');
+    assert.ok(pending.evidence_summary.includes('工具6次'), 'Expected factual trajectory telemetry in evidence_summary');
     store2.close();
 
     // Now invoke iwdb_undo and verify exact full rollback!
@@ -127,8 +132,8 @@ test('Explicit -- note drafts rule with 0 tokens and /iwdb-undo cleanly reverses
     const restoredSeed = store3.db.prepare(`SELECT alpha, beta, exposures FROM experiences WHERE id = 'SEED-V02'`).get();
     assert.equal(restoredSeed.exposures, beforeSeed.exposures);
     assert.equal(restoredSeed.beta, beforeSeed.beta);
-    const draftAfter = store3.db.prepare(`SELECT * FROM experiences WHERE id = ?`).get(draft.id);
-    assert.equal(draftAfter, undefined);
+    const pendingAfter = store3.db.prepare(`SELECT * FROM pending_distill WHERE id = ?`).get(pending.id);
+    assert.equal(pendingAfter, undefined);
     store3.close();
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

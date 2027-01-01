@@ -93,7 +93,7 @@ export function computePromptSimilarity(a, b) {
 const BLAME_OR_CORRECTION_RE = /(不对|错了|搞错|别动|不要改|别删|停下|方向不对|重来|回退|撤回|改坏了|没修好|太烂|太差|做得很差|不行|不是我要的|not what i asked|wrong|stop doing|revert|broke|still broken|don't touch|terrible|bad job)/i;
 const REFINEMENT_RE = /(再调一下|再改一下|换一版|还是有点|太挤|太暗|太花|不太顺|重新排|调整一下|微调|refine|tweak|try again|redo)/i;
 const STRONG_POSITIVE_RE = /(做得很好|做的很好|做得很棒|做的很棒|很不错|非常棒|太赞了|超预期|太强了|效率高|速度很快|成果和速度都增加|完美|满分|great job|well done|excellent|awesome|spot on|nailed it)/i;
-const POSITIVE_ACCEPT_RE = /(不错|很好|漂亮|很棒|可以了|搞定|完美|继续下一步|接下来|下一个任务|就这样|没问题|nice|looks good|great|awesome|perfect|next step|proceed|lgtm|nice work)/i;
+const POSITIVE_ACCEPT_RE = /(不错|很好|漂亮|很棒|挺好|蛮好|可以了|搞定|完美|继续下一步|接下来|下一个任务|就这样|没问题|没有问题|没啥问题|没毛病|nice|looks good|great|awesome|perfect|next step|proceed|lgtm|nice work)/i;
 const CONCESSION_SPLIT_RE = /(?:但是|不过|可是|只是|然而|就是说|就是|但|but|however|except|although|yet)/i;
 
 // Detects natural-language explicit numeric grades ("打90分", "给8分", "9/10", "满分", "不及格")
@@ -260,19 +260,46 @@ const TRUISM_PATTERNS = [
   /^(be careful|write clean code|test thoroughly|read the code carefully|follow best practices|pay attention to details)$/i,
 ];
 const QUESTION_OR_CHAT_NOISE_RE = /([?？]|多久|能不能|可不可以|为什么|怎么做|是不是|行不行|有没有|吗[！!。.]?$|呢[！!。.]?$|^(?:what|how|why|can you|could you|should we)\b)/i;
-const CONVERSATIONAL_TASK_REQUEST_RE = /(帮我|请帮|给我|教教我|教我|改完|放进\s*github|发\s*github|传\s*github|把.{0,12}(?:删了|删掉|改成|重置|重制)|加一个.*开关|下一步|接下来|顺便|然后把|做\s*0\.\d+)/i;
+const CONVERSATIONAL_TASK_REQUEST_RE = /(帮我|请帮|给我|给他做|帮他做|教教我|教我|改完|放进\s*github|发\s*github|传\s*github|把.{0,12}(?:删了|删掉|改成|重置|重制|换成)|加一个.*开关|下一步|接下来|顺便|然后把|做\s*0\.\d+|现在(?:给|帮|把|做|去)|你参考\s*[\w-]+)/i;
+const DEICTIC_ONE_OFF_RE = /(?:效果验证过了没问题|没问题[，,。\s]+现在|参考\s*[a-zA-Z0-9_-]{3,}\s*的(?:图标|页面|风格|代码)|刚才(?:那个|这个|改的)|把(?:这个|那个|它|他)改成|上轮(?:做的|改的)|那张图|this\s+specific\s+(?:app|repo|file|icon))/i;
+const BOILERPLATE_WHEN_RE = /^(?:执行\s*(?:coding|creative|product|global|工程代码|视觉与创作|产品开发|通用)?\s*大项目(?:遇到同类场景)?时|遇到同类场景时|做大项目时|写代码时|general\s+coding\s+task)$/i;
 const QA_PSEUDO_WHEN_RE = /(用户(?:问|询问|提问|说|提到|发来|咨询)|当用户问|回答.*问题|when\s+user\s+asks?|user\s+asks?)/i;
 const QA_PSEUDO_RULE_RE = /^(?:回答|回复|告诉用户|向用户解释|答复|reply\s+with|answer\s+with|tell\s+the\s+user)/i;
-const NARROW_MICRO_PATCH_RE = /(?:第\s*\d+\s*行|line\s+\d+|把变量\s*[`']?\w+[`']?\s*改成|修复\s*[\w./-]+\.(?:js|ts|mjs|css|py)\s*里的)/i;
-const ACTIONABLE_METHOD_RE = /(不要|别|禁止|避免|必须|始终|优先|先.+再|只用|改用|保持|确保|规范|拆分|检查|校验|验证|测试|对齐|统一|封装|抽离|复用|隔离|限制|never|always|avoid|must|prefer|first.+then|verify|check|enforce|isolate)/i;
+const NARROW_MICRO_PATCH_RE = /(?:第\s*\d+\s*行|line\s+\d+|把变量\s*[`']?\w+[`']?\s*改成|修复\s*[\w./-]+\.(?:js|ts|mjs|css|py|swift)\s*里的|\/Users\/|\/home\/|[A-Za-z]:\\)/i;
+const ACTIONABLE_METHOD_RE = /(不要|别|禁止|避免|必须|始终|优先|先.+再|只用|改用|保持|确保|规范|拆分|检查|校验|验证|测试|对齐|统一|封装|抽离|复用|隔离|限制|偏好|风格|克制|极简|never|always|avoid|must|prefer|first.+then|verify|check|enforce|isolate)/i;
+const PREFERENCE_PRAISE_RE = /(配色|风格|排版|极简|简洁|清晰|流程|方式|思路|习惯|规范|结构|设计感|美学|克制|清爽|顺手|先对齐|先验证|分步|优雅|质感|审美|表达|concise|minimalist|clean|workflow|style|aesthetic|structure|elegant)/i;
 
-export function validateExperienceCandidate({ when_condition, rule, title }) {
+// Extracts ONLY the leading feedback/evaluation clause (before any follow-up task transition like "现在/接下来/帮我/给他做")
+// so praise detection never mistakes a next-turn task adjective ("做一个简洁的图标") for praise of the previous turn!
+export function extractFeedbackClauseOnly(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return '';
+  const explicit = parseExplicitPrefixFeedback(raw);
+  const body = explicit ? explicit.note : raw;
+  if (!body) return '';
+  const split = body.match(/^([\s\S]{0,80}?)(?:[，,。.！!；;\n]+\s*(?:现在|接下来|顺便|然后|另外|帮我|请帮|给我|给他|把|做|改|写|加)|现在(?:给|帮|把|做|去)|接下来)/);
+  if (split && split[1].trim().length > 0) {
+    return split[1].trim();
+  }
+  return body.slice(0, 80).trim();
+}
+
+// Detects when positive user feedback highlights a reusable style, aesthetic, or workflow preference (not bare "nice").
+export function detectPreferencePraise(text) {
+  const clause = extractFeedbackClauseOnly(text);
+  if (clause.length < 6) return false;
+  return PREFERENCE_PRAISE_RE.test(clause);
+}
+
+// 4-Dimension Admission Gate (Transferability / Anti-Truism / Structure / Context-Independence):
+// Ensures ONLY cross-project, reusable methodology or user taste DNA enters the experience library.
+export function validateExperienceCandidate({ when_condition, rule, title, kind }) {
   const cleanRule = String(rule || '').trim();
   const cleanWhen = String(when_condition || '').trim();
   const cleanTitle = String(title || '').trim();
 
-  if (cleanRule.length < 10) {
-    return { valid: false, reason: '规则内容过短（需 >= 10 字符且具备可执行方法论）' };
+  if (cleanRule.length < 12) {
+    return { valid: false, reason: '规则内容过短（需 >= 12 字符且具备可执行方法论）' };
   }
   if (isTransientInstruction(cleanRule) || isTransientInstruction(cleanTitle)) {
     return { valid: false, reason: '检测到一次性临时权宜指令，已拦截不写入长期经验库' };
@@ -291,23 +318,31 @@ export function validateExperienceCandidate({ when_condition, rule, title }) {
   if (CONVERSATIONAL_TASK_REQUEST_RE.test(cleanRule)) {
     return { valid: false, reason: '检测到单次对话任务指令而非跨项目复用规则，已拦截' };
   }
-  if (NARROW_MICRO_PATCH_RE.test(cleanRule)) {
-    return { valid: false, reason: '检测到仅限单文件/具体行号的局部补丁，请提炼为跨项目通用的概念性工作流或设计原则' };
+  if (DEICTIC_ONE_OFF_RE.test(cleanRule) || DEICTIC_ONE_OFF_RE.test(cleanTitle)) {
+    return { valid: false, reason: '检测到强依赖原对话的指代词或单项目专有需求（无法跨项目迁移），已拦截' };
   }
-  if (cleanWhen.length > 0 && cleanWhen.length < 3) {
-    return { valid: false, reason: '触发条件 when 过短' };
+  if (NARROW_MICRO_PATCH_RE.test(cleanRule)) {
+    return { valid: false, reason: '检测到单文件/具体行号/本地路径局部补丁，请提炼为跨项目通用的工作流或设计原则' };
+  }
+  if (cleanWhen.length < 5) {
+    return { valid: false, reason: '触发条件 when 过短（需 >= 5 字符并指明具体子场景）' };
+  }
+  if (BOILERPLATE_WHEN_RE.test(cleanWhen)) {
+    return { valid: false, reason: '拒绝万金油占位触发条件（如「执行大项目遇到同类场景时」），请明确具体技术或设计子场景' };
+  }
+  if (kind !== 'PREFERENCE' && !ACTIONABLE_METHOD_RE.test(cleanRule) && cleanRule.length < 28) {
+    return { valid: false, reason: '缺少明确可执行动作或取舍动词，请改写为清晰的 DO/AVOID 原则' };
   }
   return { valid: true };
 }
 
-// Strict gate for auto-drafting from explicit ++/-- raw user messages:
-// Prevents plain praise ("++nice做得不错") or follow-up questions ("++这个会存多久？") from creating junk CANDIDATE rules!
+// Legacy helper retained for API compatibility; hooks no longer auto-draft raw user messages into experiences.
 export function isActionableMethodNote(note) {
   const text = String(note || '').trim();
-  if (text.length < 12) return false;
+  if (text.length < 14) return false;
   if (!ACTIONABLE_METHOD_RE.test(text)) return false;
   const check = validateExperienceCandidate({
-    when_condition: '执行大项目同类工程或创作场景时',
+    when_condition: '设计或实现多模块工程任务时',
     rule: text,
     title: text.slice(0, 38),
   });

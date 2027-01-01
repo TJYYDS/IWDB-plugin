@@ -53,15 +53,19 @@ export const DEFAULT_CONFIG = {
   cancelGraceSeconds: 12,
   cancelSimilarityThreshold: 0.55,
 
-  // Tiered elastic Slate Bandit injection budgets
-  maxBaseRules: 7,
-  maxSubtaskDeltaRules: 3,
-  maxExplorationSlots: 2,
-  maxSessionTotalRules: 10,
-  baseTokenBudget: 450,
-  totalTokenBudget: 650,
+  // Tiered elastic Slate Bandit injection budgets (precision-focused to avoid credit-assignment blur)
+  maxBaseRules: 5,
+  maxSubtaskDeltaRules: 2,
+  maxExplorationSlots: 1,
+  maxGlobalPrefRules: 2,
+  maxGlobalPrefsInLibrary: 5,
+  maxActivePerDomain: 14,
+  coldCandidateDomainTurns: 12,
+  maxSessionTotalRules: 8,
+  baseTokenBudget: 420,
+  totalTokenBudget: 600,
   maxGoldenRules: 15,
-  minRelevanceScore: 0.12,
+  minRelevanceScore: 0.24,
 
   // Bandit & Wilson promotion / quarantine hyperparameters
   etaExplicit: 2.0,
@@ -74,8 +78,15 @@ export const DEFAULT_CONFIG = {
   goldenMinSessions: 3,
   activeMeanMin: 0.55,
   activeMinSessions: 2,
-  quarantineMinExposures: 5,
+  liftClipBound: 0.25,
+  quarantineMinExposures: 8,
+  quarantineMinSessions: 3,
   quarantineLiftThreshold: -0.08,
+  quarantineWinMax: 0.45,
+  quarantineProtectedMinExposures: 12,
+  quarantineProtectedMinSessions: 4,
+  quarantineProtectedLiftThreshold: -0.10,
+  quarantineProtectedWinMax: 0.42,
   ewmaAlpha: 0.15,
 
   // Adaptive weight calibration (Bayesian shrinkage after >=20 real feedback samples)

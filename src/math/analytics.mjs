@@ -19,6 +19,31 @@ function pctDelta(early, recent) {
   return round(((recent - early) / early) * 100, 1);
 }
 
+const REWORK_FEEDBACK_SOURCES = new Set([
+  'explicit_--',
+  'retro_--',
+  'implicit_correction',
+  'implicit_concession_neg',
+  'implicit_refinement',
+  'implicit_concession_refine',
+  'cancel_ai_fault',
+]);
+
+// Pure User-Centric Rework Rate:
+// Silence or "looks good" ALWAYS means 0% rework (clean one-shot delivery).
+// Internal mid-turn test/tool errors before delivery are normal debugging (already captured by Q_geo / S_stab
+// and the error_count column), NOT delivery rework!
+// An episode counts as Rework ONLY when the user pushes back (correction, refinement, --, low NL score, or AI-fault cancel).
+export function isReworkEpisode(ep, fb = null) {
+  if (!ep) return false;
+  if (ep.cancel_status === 'AI_FAULT') return true;
+  if (fb) {
+    if (REWORK_FEEDBACK_SOURCES.has(fb.source)) return true;
+    if (fb.source === 'nl_score' && Number(fb.polarity) < 0) return true;
+  }
+  return false;
+}
+
 export function buildDashboardAnalytics(store, { domain = 'all', rangeDays = 0 } = {}) {
   const domainFilter = ['coding', 'creative', 'product'].includes(domain) ? domain : null;
   const clauses = ["cancel_status != 'VOIDED'"];
@@ -55,20 +80,13 @@ export function buildDashboardAnalytics(store, { domain = 'all', rangeDays = 0 }
   const iwdbTokensArr = episodesAsc.map((e) => Number(e.iwdb_injected_tokens || 0));
   const hookLatArr = episodesAsc.map((e) => Number(e.hook_latency_ms || 0)).filter((v) => v > 0);
 
-  const isFirstPass = (e) =>
-    e.cancel_status !== 'AI_FAULT' &&
-    Number(e.q_final ?? e.q_provisional ?? 0) >= 0.72 &&
-    Number(e.thrash_count || 0) === 0 &&
-    Number(e.error_count || 0) <= 1;
+  const isRework = (e) => isReworkEpisode(e, fbMap.get(e.id) || null);
+  const isOneShot = (e) => !isRework(e);
 
-  const isFriction = (e) =>
-    Number(e.thrash_count || 0) > 0 ||
-    Number(e.creative_rework_count || 0) > 0 ||
-    Number(e.error_count || 0) >= 2 ||
-    e.cancel_status === 'AI_FAULT';
-
-  const firstPassRate = totalEp > 0 ? episodesAsc.filter(isFirstPass).length / totalEp : null;
-  const repeatFrictionRate = totalEp > 0 ? episodesAsc.filter(isFriction).length / totalEp : null;
+  const reworkRate = totalEp > 0 ? episodesAsc.filter(isRework).length / totalEp : null;
+  const oneShotRate = reworkRate !== null ? 1 - reworkRate : null;
+  const firstPassRate = oneShotRate;
+  const repeatFrictionRate = reworkRate;
   const avgQuality = avg(scores);
   const avgDurationSec = avg(durations);
   const avgTotalTokens = avg(totalTokensArr);
@@ -85,6 +103,7 @@ export function buildDashboardAnalytics(store, { domain = 'all', rangeDays = 0 }
     earlyCount: 0,
     recentCount: 0,
     qualityDeltaPts: null,
+    reworkDeltaPts: null,
     firstPassDeltaPts: null,
     frictionDeltaPts: null,
     durationDeltaPct: null,
@@ -97,10 +116,10 @@ export function buildDashboardAnalytics(store, { domain = 'all', rangeDays = 0 }
     const recent = episodesAsc.slice(mid);
     const earlyQ = avg(early.map((e) => Number(e.q_final ?? e.q_provisional ?? 0)));
     const recentQ = avg(recent.map((e) => Number(e.q_final ?? e.q_provisional ?? 0)));
-    const earlyFp = early.filter(isFirstPass).length / early.length;
-    const recentFp = recent.filter(isFirstPass).length / recent.length;
-    const earlyFr = early.filter(isFriction).length / early.length;
-    const recentFr = recent.filter(isFriction).length / recent.length;
+    const earlyRework = early.filter(isRework).length / early.length;
+    const recentRework = recent.filter(isRework).length / recent.length;
+    const earlyFp = 1 - earlyRework;
+    const recentFp = 1 - recentRework;
     const earlyDur = avg(early.map((e) => Number(e.duration_sec || 0)));
     const recentDur = avg(recent.map((e) => Number(e.duration_sec || 0)));
     const earlyTok = avg(early.map((e) => Number(e.total_tokens || 0)));
@@ -108,13 +127,15 @@ export function buildDashboardAnalytics(store, { domain = 'all', rangeDays = 0 }
     const earlyCache = avg(early.map((e) => Number(e.cache_ratio || 0)));
     const recentCache = avg(recent.map((e) => Number(e.cache_ratio || 0)));
 
+    const reworkDelta = round((recentRework - earlyRework) * 100, 1);
     growth = {
       available: true,
       earlyCount: early.length,
       recentCount: recent.length,
       qualityDeltaPts: round((recentQ - earlyQ) * 100, 1),
+      reworkDeltaPts: reworkDelta,
       firstPassDeltaPts: round((recentFp - earlyFp) * 100, 1),
-      frictionDeltaPts: round((recentFr - earlyFr) * 100, 1),
+      frictionDeltaPts: reworkDelta,
       durationDeltaPct: pctDelta(earlyDur, recentDur),
       tokensDeltaPct: pctDelta(earlyTok, recentTok),
       cacheDeltaPts: round((recentCache - earlyCache) * 100, 1),
@@ -150,6 +171,7 @@ export function buildDashboardAnalytics(store, { domain = 'all', rangeDays = 0 }
       thrashCount: Number(e.thrash_count || 0) + Number(e.creative_rework_count || 0),
       verifyActions: Number(e.verify_actions || 0),
       injectedCount: JSON.parse(e.injected_ids_json || '[]').length,
+      reworked: isRework(e),
       feedbackSource: fb ? fb.source : e.cancel_status === 'AI_FAULT' ? 'cancel_ai_fault' : 'none',
       feedbackPolarity: fb ? fb.polarity : 0,
       modelName: e.model_name || '',
@@ -163,6 +185,19 @@ export function buildDashboardAnalytics(store, { domain = 'all', rangeDays = 0 }
     };
   });
 
+  // Per-experience rework rate telemetry (shows which rules actually suppress rework!)
+  const expReworkMap = new Map();
+  for (const e of episodesAsc) {
+    const rw = isRework(e) ? 1 : 0;
+    const ids = JSON.parse(e.injected_ids_json || '[]');
+    for (const id of ids) {
+      const cur = expReworkMap.get(id) || { total: 0, rework: 0 };
+      cur.total += 1;
+      cur.rework += rw;
+      expReworkMap.set(id, cur);
+    }
+  }
+
   // Experience inventory & Bandit stats
   const expRows = store.db
     .prepare(`SELECT * FROM experiences ORDER BY state = 'GOLDEN' DESC, pinned DESC, (alpha / (alpha + beta)) DESC, updated_at DESC`)
@@ -174,6 +209,8 @@ export function buildDashboardAnalytics(store, { domain = 'all', rangeDays = 0 }
     const winRate = e.alpha / (e.alpha + e.beta);
     const wlb = wilsonLowerBound(e.alpha, e.beta, store.config.wilsonZ);
     const lift = e.lift_count > 0 ? e.lift_sum / e.lift_count : null;
+    const rwStat = expReworkMap.get(e.id);
+    const expReworkPct = rwStat && rwStat.total > 0 ? round((rwStat.rework / rwStat.total) * 100, 1) : null;
     return {
       id: e.id,
       kind: e.kind,
@@ -190,6 +227,7 @@ export function buildDashboardAnalytics(store, { domain = 'all', rangeDays = 0 }
       winPct: round(winRate * 100, 1),
       wilsonPct: round(wlb * 100, 1),
       lift: lift !== null ? round(lift, 3) : null,
+      reworkPct: expReworkPct,
       exposures: e.exposures,
       sessions: e.independent_sessions,
       updatedAt: e.updated_at,
@@ -256,6 +294,8 @@ export function buildDashboardAnalytics(store, { domain = 'all', rangeDays = 0 }
       totalEpisodes: totalEp,
       archivedEpisodes: storage.archivedEpisodes,
       avgQuality: avgQuality !== null ? round(avgQuality * 100, 1) : null,
+      reworkPct: reworkRate !== null ? round(reworkRate * 100, 1) : null,
+      oneShotPct: oneShotRate !== null ? round(oneShotRate * 100, 1) : null,
       firstPassPct: firstPassRate !== null ? round(firstPassRate * 100, 1) : null,
       repeatFrictionPct: repeatFrictionRate !== null ? round(repeatFrictionRate * 100, 1) : null,
       avgDurationSec: round(avgDurationSec, 1),

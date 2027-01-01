@@ -14,9 +14,10 @@ import {
 } from '../db/profiles.mjs';
 import { expandHomePath } from '../config.mjs';
 import { computePromptSimilarity, validateExperienceCandidate } from '../math/feedback.mjs';
-import { retrieveExperienceSlate } from '../math/bandit.mjs';
+import { retrieveExperienceSlate, runLibraryHygiene } from '../math/bandit.mjs';
 import { exportSanitizedPack, parseExperiencePackFull } from '../math/privacy.mjs';
 import { buildDashboardAnalytics, exportBenchmarkReport } from '../math/analytics.mjs';
+import { settleSingleEpisode, settleStaleSilentEpisodes, upgradeOrSettleEpisode } from '../math/settlement.mjs';
 import { buildOnboardingMarkdown } from '../hooks/common.mjs';
 
 const __mcpFilename = fileURLToPath(import.meta.url);
@@ -28,7 +29,7 @@ const DASHBOARD_HTML_PATH = path.join(PLUGIN_ROOT, 'assets', 'dashboard.html');
 export const TOOLS = [
   {
     name: 'iwdb_dashboard',
-    title: 'IWDB 进化看板',
+    title: 'IWDB',
     description:
       'Open the interactive IWDB Growth & Telemetry Dashboard UI in the side pane (or global sidebar) showing real quality growth curves, task duration, token consumption, cache hit rate, rule Lift leaderboard, and adaptive AHP weights.',
     inputSchema: {
@@ -42,8 +43,8 @@ export const TOOLS = [
       ui: { resourceUri: DASHBOARD_URI },
       'com.google.antigravity/ui': {
         entrypoints: [
-          { type: 'aux_pane', title: 'IWDB 进化看板', hideFloatingComposer: true },
-          { type: 'global', title: 'IWDB 进化看板' },
+          { type: 'aux_pane', title: 'IWDB', hideFloatingComposer: true },
+          { type: 'global', title: 'IWDB' },
         ],
       },
     },
@@ -141,6 +142,7 @@ export const TOOLS = [
         conversationId: { type: 'string' },
         episodeId: { type: 'string' },
         draftId: { type: 'string', description: 'Optional existing DRAFT experience ID to polish/replace' },
+        refineId: { type: 'string', description: 'Optional existing experience ID to evolve/sharpen in place instead of creating a duplicate' },
         pinned: { type: 'boolean' },
         private: { type: 'boolean' },
       },
@@ -202,6 +204,7 @@ export const TOOLS = [
             'unlock_workspace',
             'merge',
             'list_pending',
+            'settle_episodes',
             'show_onboarding',
             'reset_onboarding',
             'delete_episodes',
@@ -227,6 +230,24 @@ export const TOOLS = [
         mergedRule: {
           type: 'object',
           description: 'For merge: replacement compound experience fields (kind, title, domain, tags, when_condition, rule, verify)',
+        },
+        settleAllSilent: {
+          type: 'boolean',
+          description: 'For settle_episodes: true to settle all unfinalized non-cancelled episodes via gentle implicit_silent_accept',
+        },
+        ratings: {
+          type: 'array',
+          description: 'For settle_episodes: optional per-episode ratings during /iwdb-retro',
+          items: {
+            type: 'object',
+            properties: {
+              episodeId: { type: 'string' },
+              rating: { type: 'string', enum: ['++', '--', 'good', 'bad', 'silent'] },
+              score: { type: 'number', description: 'Optional 0-100 explicit score' },
+              note: { type: 'string' },
+            },
+            required: ['episodeId'],
+          },
         },
       },
       required: ['action'],
@@ -269,16 +290,24 @@ export const TOOLS = [
   },
 ];
 
-function findNearDuplicate(db, { domain, rule, excludeId = null }) {
+function findNearDuplicate(db, { domain, when_condition = '', rule = '', excludeId = null }) {
   const existing = db
     .prepare(`SELECT * FROM experiences WHERE state != 'ARCHIVED' AND (domain = ? OR scope = 'global')`)
     .all(domain || 'coding');
+  const candidateComposite = `${when_condition || ''} ${rule || ''}`.trim();
+  let best = null;
+  let bestSim = 0;
   for (const row of existing) {
     if (excludeId && row.id === excludeId) continue;
-    const sim = computePromptSimilarity(row.rule || '', rule || '');
-    if (sim >= 0.72) return row;
+    const ruleSim = computePromptSimilarity(row.rule || '', rule || '');
+    const compSim = computePromptSimilarity(`${row.when_condition || ''} ${row.rule || ''}`, candidateComposite);
+    const sim = Math.max(ruleSim, compSim);
+    if (sim >= 0.45 && sim > bestSim) {
+      bestSim = sim;
+      best = row;
+    }
   }
-  return null;
+  return best;
 }
 
 function readPackSource({ content, path: filePath }) {
@@ -558,6 +587,8 @@ export function dispatchTool(name, args = {}, overrideDataDir = undefined) {
         const res = { ok: true, ...store.popAndApplyUndo(args.category || 'all') };
         return { ok: true, __structuredAppResult: true, structuredContent: res, summaryText: JSON.stringify(res, null, 2) };
       }
+      // Settle any stale (>=30m idle) unfinalized episodes via gentle Silent Accept before building analytics
+      settleStaleSilentEpisodes(store, { activeConversationId: null, otherConvMinAgeMin: 30, sameConvMinAgeMin: 30 });
       const data = buildDashboardAnalytics(store, {
         domain: args.domain || 'all',
         rangeDays: Number(args.rangeDays || 0),
@@ -571,48 +602,63 @@ export function dispatchTool(name, args = {}, overrideDataDir = undefined) {
         return { ok: false, rejected: true, reason: check.reason };
       }
 
-      const wsHash = args.scope === 'workspace' ? hashWorkspace(args.workspacePath || '') : '';
-      const dup = !args.draftId ? findNearDuplicate(store.db, { domain: args.domain || 'coding', rule: args.rule }) : null;
+      // Normalize cross-domain personal Taste DNA (PREFERENCE with global scope/domain)
+      const isGlobalPref = args.kind === 'PREFERENCE' && (args.scope === 'global' || args.domain === 'global');
+      const normScope = isGlobalPref ? 'global' : args.scope || 'domain';
+      const normDomain = isGlobalPref ? 'global' : args.domain || 'coding';
+      const wsHash = normScope === 'workspace' ? hashWorkspace(args.workspacePath || '') : '';
+      const targetEditId = args.refineId || args.draftId || null;
+      const dup = !targetEditId
+        ? findNearDuplicate(store.db, { domain: normDomain, when_condition: args.when_condition, rule: args.rule })
+        : null;
 
       let saved;
       let mode = 'created';
 
-      if (args.draftId) {
+      if (targetEditId) {
+        const prevRow = store.db.prepare(`SELECT * FROM experiences WHERE id = ?`).get(targetEditId);
+        const mergedTags = Array.from(new Set([...(prevRow ? JSON.parse(prevRow.tags_json || '[]') : []), ...(args.tags || [])]));
         saved = store.upsertExperience({
-          id: args.draftId,
-          kind: args.kind,
-          scope: args.scope || 'domain',
-          domain: args.domain || 'coding',
+          id: targetEditId,
+          kind: args.kind || prevRow?.kind || 'DO',
+          scope: normScope,
+          domain: normDomain,
           workspace_hash: wsHash,
-          tags: args.tags || [],
-          title: args.title || args.rule.slice(0, 38),
+          tags: mergedTags,
+          title: args.title || prevRow?.title || args.rule.slice(0, 38),
           when_condition: args.when_condition,
           rule: args.rule,
-          verify: args.verify || '',
-          rationale: args.rationale || '',
-          evidence: args.evidence || '',
+          verify: args.verify || prevRow?.verify || '',
+          rationale: args.rationale || prevRow?.rationale || '',
+          evidence: args.evidence
+            ? `${prevRow?.evidence ? prevRow.evidence + ' ; ' : ''}${args.evidence}`.slice(-260)
+            : prevRow?.evidence || '',
+          alpha: prevRow ? Number((Number(prevRow.alpha) + 0.35).toFixed(4)) : undefined,
           pinned: args.pinned,
           private: args.private,
         });
-        mode = 'polished_draft';
+        mode = args.refineId ? 'evolved_existing' : 'polished_draft';
       } else if (dup) {
+        const mergedTags = Array.from(new Set([...JSON.parse(dup.tags_json || '[]'), ...(args.tags || [])]));
         saved = store.upsertExperience({
           id: dup.id,
           kind: args.kind || dup.kind,
+          scope: dup.scope,
           domain: dup.domain,
-          tags: args.tags || [],
-          when_condition: args.when_condition || dup.when_condition,
+          tags: mergedTags,
+          when_condition: args.when_condition.length > (dup.when_condition || '').length ? args.when_condition : dup.when_condition,
           rule: args.rule.length > dup.rule.length ? args.rule : dup.rule,
-          verify: args.verify || dup.verify,
+          verify: args.verify && args.verify.length >= (dup.verify || '').length ? args.verify : dup.verify,
           rationale: args.rationale || dup.rationale,
           evidence: args.evidence ? `${dup.evidence ? dup.evidence + ' ; ' : ''}${args.evidence}`.slice(-260) : dup.evidence,
+          alpha: Number((Number(dup.alpha) + 0.35).toFixed(4)),
         });
-        mode = 'merged_duplicate';
+        mode = 'evolved_existing';
       } else {
         saved = store.upsertExperience({
           kind: args.kind,
-          scope: args.scope || 'domain',
-          domain: args.domain || 'coding',
+          scope: normScope,
+          domain: normDomain,
           workspace_hash: wsHash,
           tags: args.tags || [],
           title: args.title || args.rule.slice(0, 38),
@@ -627,7 +673,7 @@ export function dispatchTool(name, args = {}, overrideDataDir = undefined) {
           beta: 2.0,
           session_id: args.conversationId || '',
           pinned: Boolean(args.pinned),
-          private: Boolean(args.private || args.scope === 'workspace'),
+          private: Boolean(args.private || normScope === 'workspace'),
         });
         store.pushUndo(
           'record_experience',
@@ -635,6 +681,10 @@ export function dispatchTool(name, args = {}, overrideDataDir = undefined) {
           { category: 'experience', label: `撤销新增规则「${saved.title.slice(0, 18)}」` },
         );
       }
+
+      // Enforce domain active pool cap & global PREFERENCE cap automatically
+      runLibraryHygiene(store.db, { domain: normDomain, config: store.config });
+      store.syncToMarkdown();
 
       if (args.conversationId || args.episodeId) {
         store.markPendingDistilled(args.conversationId, args.episodeId);
@@ -817,10 +867,171 @@ export function dispatchTool(name, args = {}, overrideDataDir = undefined) {
         return { ok: true, action: 'unlock_workspace', flag };
       }
       if (args.action === 'list_pending') {
-        const rows = store.db
-          .prepare(`SELECT * FROM pending_distill WHERE status IN ('pending', 'deferred') ORDER BY created_at DESC LIMIT 20`)
-          .all();
-        return { ok: true, count: rows.length, pending: rows };
+        const convFilter = args.conversationId ? String(args.conversationId).trim() : '';
+        const rows = convFilter
+          ? store.db
+              .prepare(
+                `SELECT * FROM pending_distill WHERE status IN ('pending', 'deferred') ORDER BY (conversation_id = ?) DESC, created_at DESC LIMIT 20`,
+              )
+              .all(convFilter)
+          : store.db
+              .prepare(`SELECT * FROM pending_distill WHERE status IN ('pending', 'deferred') ORDER BY created_at DESC LIMIT 20`)
+              .all();
+
+        const unfinalizedEpisodes = (
+          convFilter
+            ? store.db
+                .prepare(`
+                  SELECT id, conversation_id, domain, secondary_domains_json, q_provisional,
+                         tool_count, error_count, duration_sec, created_at, user_prompt
+                  FROM episodes
+                  WHERE finalized_at IS NULL AND cancel_status = 'NONE' AND conversation_id = ?
+                  ORDER BY created_at DESC LIMIT 20
+                `)
+                .all(convFilter)
+            : store.db
+                .prepare(`
+                  SELECT id, conversation_id, domain, secondary_domains_json, q_provisional,
+                         tool_count, error_count, duration_sec, created_at, user_prompt
+                  FROM episodes
+                  WHERE finalized_at IS NULL AND cancel_status = 'NONE'
+                  ORDER BY created_at DESC LIMIT 20
+                `)
+                .all()
+        ).map((e) => ({
+          id: e.id,
+          conversationId: e.conversation_id,
+          domain: e.domain,
+          secondaryDomains: JSON.parse(e.secondary_domains_json || '[]'),
+          provisionalScore: Math.round(Number(e.q_provisional || 0) * 100),
+          toolCount: e.tool_count,
+          errorCount: e.error_count,
+          durationSec: e.duration_sec,
+          createdAt: e.created_at,
+          promptPreview: String(e.user_prompt || '').replace(/\s+/g, ' ').slice(0, 90),
+        }));
+
+        // Also surface episodes that were auto-settled by weak/silent feedback (c_user < 0.45)
+        // so /iwdb-retro can upgrade them with real user ratings and count them into AHP calibration!
+        const weakRows = convFilter
+          ? store.db
+              .prepare(`
+                SELECT e.id, e.conversation_id, e.domain, e.secondary_domains_json, e.q_provisional, e.q_final,
+                       e.c_user, e.tool_count, e.error_count, e.duration_sec, e.created_at, e.user_prompt,
+                       (SELECT f.source FROM feedback_events f WHERE f.episode_id = e.id AND f.undone = 0 ORDER BY f.created_at DESC, f.rowid DESC LIMIT 1) AS fb_source
+                FROM episodes e
+                WHERE e.finalized_at IS NOT NULL AND e.cancel_status = 'NONE' AND e.c_user < 0.45 AND e.conversation_id = ?
+                ORDER BY e.created_at DESC LIMIT 20
+              `)
+              .all(convFilter)
+          : store.db
+              .prepare(`
+                SELECT e.id, e.conversation_id, e.domain, e.secondary_domains_json, e.q_provisional, e.q_final,
+                       e.c_user, e.tool_count, e.error_count, e.duration_sec, e.created_at, e.user_prompt,
+                       (SELECT f.source FROM feedback_events f WHERE f.episode_id = e.id AND f.undone = 0 ORDER BY f.created_at DESC, f.rowid DESC LIMIT 1) AS fb_source
+                FROM episodes e
+                WHERE e.finalized_at IS NOT NULL AND e.cancel_status = 'NONE' AND e.c_user < 0.45
+                ORDER BY e.created_at DESC LIMIT 20
+              `)
+              .all();
+
+        const weaklyRatedEpisodes = weakRows.map((e) => ({
+          id: e.id,
+          conversationId: e.conversation_id,
+          domain: e.domain,
+          secondaryDomains: JSON.parse(e.secondary_domains_json || '[]'),
+          currentScore: Math.round(Number(e.q_final ?? e.q_provisional ?? 0) * 100),
+          currentFeedbackSource: e.fb_source || 'implicit_silent_accept',
+          canUpgradeForAhp: true,
+          toolCount: e.tool_count,
+          errorCount: e.error_count,
+          durationSec: e.duration_sec,
+          createdAt: e.created_at,
+          promptPreview: String(e.user_prompt || '').replace(/\s+/g, ' ').slice(0, 90),
+        }));
+
+        return {
+          ok: true,
+          conversationFilter: convFilter || null,
+          count: rows.length,
+          pending: rows,
+          unfinalizedCount: unfinalizedEpisodes.length,
+          unfinalizedEpisodes,
+          weaklyRatedCount: weaklyRatedEpisodes.length,
+          weaklyRatedEpisodes,
+        };
+      }
+      if (args.action === 'settle_episodes') {
+        const settled = [];
+        let upgradedCount = 0;
+        const ratingList = Array.isArray(args.ratings) ? args.ratings : [];
+        if (ratingList.length > 0) {
+          for (const item of ratingList) {
+            if (!item?.episodeId) continue;
+            // Supports BOTH unfinalized episodes AND weakly/silently settled episodes (c_user < 0.45 -> AHP upgrade!)
+            const ep = store.db
+              .prepare(`SELECT * FROM episodes WHERE id = ? AND cancel_status = 'NONE' AND (finalized_at IS NULL OR c_user < 0.45)`)
+              .get(item.episodeId);
+            if (!ep) continue;
+            let source = 'implicit_silent_accept';
+            let score = 0.80;
+            let confidence = 0.35;
+            let polarity = 0.5;
+            let isExplicit = false;
+            if (typeof item.score === 'number' && !Number.isNaN(item.score)) {
+              const norm = item.score <= 10 ? item.score / 10 : item.score / 100;
+              score = Math.max(0.05, Math.min(0.98, norm));
+              source = 'retro_score';
+              confidence = 0.82;
+              polarity = score >= 0.7 ? 1 : score <= 0.45 ? -1 : -0.3;
+              isExplicit = true;
+            } else if (item.rating === '++' || item.rating === 'good') {
+              source = 'retro_++';
+              score = 0.95;
+              confidence = 0.95;
+              polarity = 1;
+              isExplicit = true;
+            } else if (item.rating === '--' || item.rating === 'bad') {
+              source = 'retro_--';
+              score = 0.08;
+              confidence = 0.95;
+              polarity = -1;
+              isExplicit = true;
+            }
+            const res = upgradeOrSettleEpisode(store, ep, {
+              source,
+              score,
+              confidence,
+              polarity,
+              rawText: item.note || `[复盘补评: ${item.rating || item.score || 'silent'}]`,
+              isExplicit,
+              syncMd: false,
+            });
+            if (res && !res.skipped) {
+              settled.push(res);
+              if (res.upgradedFromWeak) upgradedCount++;
+            }
+          }
+        }
+        if (args.settleAllSilent || (ratingList.length === 0 && !args.ratings)) {
+          const remaining = store.db
+            .prepare(`SELECT * FROM episodes WHERE finalized_at IS NULL AND cancel_status = 'NONE' ORDER BY created_at ASC LIMIT 50`)
+            .all();
+          for (const ep of remaining) {
+            const res = settleSingleEpisode(store, ep, {
+              source: 'implicit_silent_accept',
+              score: 0.80,
+              confidence: 0.35,
+              polarity: 0.5,
+              rawText: '[复盘默认认可结算：交付后无返工异议]',
+              isExplicit: false,
+              syncMd: false,
+            });
+            if (res) settled.push(res);
+          }
+        }
+        if (settled.length > 0) store.syncToMarkdown();
+        return { ok: true, action: 'settle_episodes', settledCount: settled.length, upgradedForAhpCount: upgradedCount, settled };
       }
       if (args.action === 'merge') {
         const sourceIds = args.sourceIds || [];
@@ -894,7 +1105,7 @@ export function dispatchTool(name, args = {}, overrideDataDir = undefined) {
       if (args.action === 'reset_onboarding') {
         store.setMeta('onboarding_shown', '0');
         updateIwdbSettings(overrideDataDir, { dashboardOnboardingSeen: false });
-        return { ok: true, message: '将在下次打开 IWDB 进化看板时重新弹出首次引导小卡片。' };
+        return { ok: true, message: '将在下次打开 IWDB 面板时重新弹出首次引导小卡片。' };
       }
       if (args.action === 'delete_episodes') {
         return store.deleteEpisodes(args.episodeIds || []);
@@ -995,7 +1206,7 @@ function startStdioServer() {
           resources: [
             {
               uri: DASHBOARD_URI,
-              name: 'IWDB 进化看板',
+              name: 'IWDB',
               description: 'Interactive IWDB growth, duration, token consumption, and Bandit evolution dashboard',
               mimeType: 'text/html;profile=mcp-app',
               _meta: { ui: { prefersBorder: false } },

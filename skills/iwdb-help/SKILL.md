@@ -13,4 +13,4 @@ Use this skill when the user invokes `/iwdb-help` or asks how to use IWDB or wha
 ## Steps
 
 1. Call MCP tool `iwdb_manage` on server `iwdb_engine` with `{"action": "show_onboarding"}`.
-2. Present the returned Markdown cheat sheet clearly to the user, reminding them that the master ON/OFF switch, Profile Slots, dual Recycle Bins, and `.md` pack export/import are all available directly in the sidebar **IWDB 进化看板**.
+2. Present the returned Markdown cheat sheet clearly to the user, reminding them that the master ON/OFF switch, Profile Slots, dual Recycle Bins, and `.md` pack export/import are all available directly in the sidebar **IWDB** panel.

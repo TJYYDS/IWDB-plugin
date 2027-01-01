@@ -3,16 +3,18 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { IwdbStore } from '../db/store.mjs';
 import { detectDomain } from '../math/domain.mjs';
-import { adaptDomainWeights, blendDomainWeights, classifyTurnPre, computeWeightedGeometricScore, shouldUpgradeT2ToT3 } from '../math/evaluator.mjs';
-import { extractTurnTelemetry, readTranscriptDelta } from '../math/telemetry.mjs';
+import { adaptDomainWeights, blendDomainWeights, classifyTurnPre, computeWeightedGeometricScore, shouldUpgradeT1ToT2, shouldUpgradeT2ToT3 } from '../math/evaluator.mjs';
+import { extractTurnTelemetry, formatTrajectoryEvidence, readTranscriptDelta } from '../math/telemetry.mjs';
 import {
   analyzeImplicitFeedback,
+  detectPreferencePraise,
   evaluateCancelExemption,
-  isActionableMethodNote,
   parseExplicitPrefixFeedback,
   stripLeadingFeedbackClause,
 } from '../math/feedback.mjs';
-import { retrieveExperienceSlate, updateBanditAfterEpisode } from '../math/bandit.mjs';
+import { isReworkEpisode } from '../math/analytics.mjs';
+import { settleStaleSilentEpisodes } from '../math/settlement.mjs';
+import { retrieveExperienceSlate, runLibraryHygiene, updateBanditAfterEpisode } from '../math/bandit.mjs';
 import { buildContextInjectionText, buildOnboardingMarkdown, buildStatusBarMarkdown, buildUpgradeBannerMarkdown, domainLabel, runHookSafe } from './common.mjs';
 
 const SYSTEM_WAKEUP_RE = /^\s*(?:\[Message\]\s+timestamp=|\[Notice\]|<SYSTEM_MESSAGE>)/i;
@@ -134,14 +136,21 @@ function finalizePreviousTurn(store, session, lastUserInput, { allowNeutralProgr
   const c = { user: signal.confidence, ver: prevEp.c_ver, eff: prevEp.c_eff, stab: prevEp.c_stab };
   const scored = computeWeightedGeometricScore(s, c, baseWeights);
 
+  const fbSource = explicit ? `explicit_${explicit.marker}` : signal.source;
+  const epReworked = isReworkEpisode(prevEp, { source: fbSource, polarity: signal.polarity });
+
   const banditRes = updateBanditAfterEpisode(store.db, {
     episode: prevEp,
     qFinal: scored.score,
     confidence: scored.confidence,
     baselineQ: wp.baseline_q,
     isExplicit: Boolean(explicit),
+    isRework: epReworked,
     config: store.config,
   });
+
+  // Self-cleaning library hygiene: auto-prune cold-bench zero-exposure candidates & enforce pool caps
+  runLibraryHygiene(store.db, { domain: prevEp.domain, config: store.config });
 
   const advantage = scored.score - wp.baseline_q;
   store.finalizeEpisode(prevEp.id, {
@@ -189,58 +198,78 @@ function finalizePreviousTurn(store, session, lastUserInput, { allowNeutralProgr
     experience_ids: banditRes.updatedIds,
   });
 
-  // Zero-Token deterministic DRAFT ONLY when the user explicitly wrote a genuinely reusable methodology prescription!
-  // Never create junk candidate rules from plain praise ("++nice做的很不错"), questions, or follow-up task requests!
-  let createdExpId = null;
+  // NEVER verbatim-copy raw user chat into experiences (explicit_draft removed permanently!).
+  // ++ / -- is strictly the reward signal; real experience distillation happens via LLM trajectory reflection
+  // on negative/rework signals OR genuine positive breakthroughs / reusable style/workflow praise.
+  const createdExpId = null;
   let createdPendingId = null;
   let feedbackNote = explicit
-    ? `已收到 [${explicit.marker}] 反馈`
+    ? explicit.polarity > 0
+      ? `已收到 [${explicit.marker}] 并强化命中经验`
+      : `已收到 [${explicit.marker}] 反馈并记入返工归因`
     : signal.source === 'nl_score'
       ? `已采纳自然语言打分(${Math.round(signal.score * 100)}分)`
       : signal.source === 'nl_positive'
         ? '已采纳自然语言好评'
         : '';
 
-  if (explicit && explicit.note && isActionableMethodNote(explicit.note)) {
-    const drafted = store.upsertExperience(
-      {
-        kind: explicit.kindHint,
-        scope: 'domain',
+  const trajectoryFact = formatTrajectoryEvidence({
+    toolCount: prevEp.tool_count,
+    writeToolCount: prevEp.write_tool_count,
+    verifyActions: prevEp.verify_actions,
+    errorCount: prevEp.error_count,
+    thrashCount: prevEp.thrash_count,
+    creativeReworkCount: prevEp.creative_rework_count,
+    durationSec: prevEp.duration_sec,
+    frictionSpans: JSON.parse(prevEp.friction_spans_json || '[]'),
+    highlightSpans: JSON.parse(prevEp.highlight_spans_json || '[]'),
+  });
+
+  const isNegativeOrRework =
+    (explicit && explicit.polarity < 0) ||
+    epReworked ||
+    (signal.polarity <= -0.5 && (prevEp.complexity || 0) >= 0.35);
+
+  const praisedReusableStyle =
+    ((explicit && explicit.polarity > 0) || signal.source === 'nl_positive' || (signal.source === 'nl_score' && signal.polarity > 0)) &&
+    detectPreferencePraise(explicit ? explicit.note : lastUserInput);
+
+  const isPositiveBreakthrough =
+    !epReworked &&
+    ((explicit && explicit.polarity > 0) || signal.polarity >= 0.8) &&
+    (((prevEp.complexity || 0) >= 0.55 && scored.score >= 0.85) ||
+      (Number(prevEp.error_count || 0) >= 1 && scored.score >= 0.78));
+
+  const isBaseline = store.profile?.mode === 'baseline';
+  if (!isBaseline) {
+    if (isNegativeOrRework) {
+      createdPendingId = store.enqueuePendingDistill({
+        episode_id: prevEp.id,
+        conversation_id: session.conversation_id,
         domain: prevEp.domain,
-        tags: JSON.parse(prevEp.sub_tags_json || '[]'),
-        title: explicit.note.slice(0, 38),
-        when_condition: `执行${prevEp.domain}大项目遇到同类场景时`,
-        rule: explicit.note,
-        evidence: `用户显式 ${explicit.marker} 方法论反馈 (${prevEp.id})`,
-        origin: 'explicit_draft',
-        state: 'CANDIDATE',
-        alpha: explicit.polarity > 0 ? 3.2 : 2.8,
-        beta: 1.5,
-        session_id: session.conversation_id,
-      },
-      { syncMd: false },
-    );
-    createdExpId = drafted.id;
-    feedbackNote = `已收到 [${explicit.marker}] 并暂存方法论经验 [${drafted.id}]`;
-    createdPendingId = store.enqueuePendingDistill({
-      episode_id: prevEp.id,
-      conversation_id: session.conversation_id,
-      domain: prevEp.domain,
-      kind_hint: explicit.kindHint,
-      reason: `用户显式 ${explicit.marker} 方法论反馈`,
-      evidence_summary: explicit.note.slice(0, 140),
-      draft_experience_id: drafted.id,
-    });
-  } else if ((explicit && explicit.polarity < 0) || (signal.polarity <= -0.5 && prevEp.complexity >= 0.35)) {
-    // Only queue slow-loop distillation on real negative/corrective signals, NOT bare praise ++!
-    createdPendingId = store.enqueuePendingDistill({
-      episode_id: prevEp.id,
-      conversation_id: session.conversation_id,
-      domain: prevEp.domain,
-      kind_hint: 'AVOID',
-      reason: explicit ? `用户显式 ${explicit.marker} 纠错` : '隐式纠错/返工信号',
-      evidence_summary: lastUserInput.slice(0, 140),
-    });
+        kind_hint: 'AVOID',
+        reason: explicit ? `用户显式 ${explicit.marker} 纠错/返工` : '返工或隐式纠错信号',
+        evidence_summary: `${trajectoryFact} | 反馈线索:${String(explicit?.note || lastUserInput || '').slice(0, 90)}`,
+      });
+    } else if (praisedReusableStyle) {
+      createdPendingId = store.enqueuePendingDistill({
+        episode_id: prevEp.id,
+        conversation_id: session.conversation_id,
+        domain: 'global',
+        kind_hint: 'PREFERENCE',
+        reason: '用户正向肯定了可复用的风格/工作流偏好',
+        evidence_summary: `${trajectoryFact} | 偏好线索:${String(explicit?.note || lastUserInput || '').slice(0, 90)}`,
+      });
+    } else if (isPositiveBreakthrough) {
+      createdPendingId = store.enqueuePendingDistill({
+        episode_id: prevEp.id,
+        conversation_id: session.conversation_id,
+        domain: prevEp.domain,
+        kind_hint: 'DO',
+        reason: `高复杂度大任务高分突破(${Math.round(scored.score * 100)}分·零返工)`,
+        evidence_summary: trajectoryFact,
+      });
+    }
   }
 
   const fbShortLabel = explicit
@@ -282,15 +311,16 @@ function finalizePreviousTurn(store, session, lastUserInput, { allowNeutralProgr
 export function handlePreInvocation(input, overrideDataDir) {
   const invNum = Number(input.invocationNum || 0);
 
-  // Mid-turn T2 -> T3 live upgrade detection (0-Token UI notice, zero Prompt Cache invalidation!):
-  // Only inspects lightweight transcript delta when the active turn started as T2 and has not yet upgraded.
+  // Mid-turn live escalation detection (T1 -> T2 -> T3, or direct T1 -> T3; 0-Token UI notice, zero Prompt Cache invalidation!):
+  // Catches short confirmations like "一次到位" / "全部都要" / "动手吧" once real tool execution unfolds.
   if (invNum > 0) {
     const store = new IwdbStore(overrideDataDir);
     try {
       if (!store.config.enabled) return {};
       const conversationId = input.conversationId || 'default-session';
       const session = store.getOrCreateSession(conversationId, '');
-      if (session.lastTurnTier !== 'T2' || session.lastTurnUpgraded || session.lastTurnIsMeta || session.lastTurnIsFeedbackOnly) {
+      const curTier = session.lastTurnTier;
+      if ((curTier !== 'T1' && curTier !== 'T2') || session.lastTurnUpgraded || session.lastTurnIsMeta) {
         return {};
       }
       const transcriptPath = input.transcriptPath || '';
@@ -299,13 +329,15 @@ export function handlePreInvocation(input, overrideDataDir) {
       const delta = transcriptPath ? readTranscriptDelta(transcriptPath, prevOffset) : { entries: [] };
       const liveTel = extractTurnTelemetry(delta.entries, input.lastUserInput || '', { nowMs: Date.now() });
 
-      const shouldUpgrade = shouldUpgradeT2ToT3(liveTel, {
+      const reachT3 = shouldUpgradeT2ToT3(liveTel, {
         invocationNum: invNum,
         preReason: session.lastTurnReason,
         config: store.config,
       });
-      if (!shouldUpgrade) return {};
+      const reachT2 = !reachT3 && curTier === 'T1' && !session.lastTurnIsFeedbackOnly && shouldUpgradeT1ToT2(liveTel, { invocationNum: invNum });
+      if (!reachT3 && !reachT2) return {};
 
+      const toTier = reachT3 ? 'T3' : 'T2';
       // Refine primary + composite domains from live touched paths/tools
       const liveDom = detectDomain({
         prompt: liveTel.userPrompt || input.lastUserInput || '',
@@ -319,12 +351,24 @@ export function handlePreInvocation(input, overrideDataDir) {
         domain: liveDom.domain,
         secondaryDomains: liveDom.secondaryDomains,
         subTags: mergedTags,
-        lastTurnTier: 'T3',
-        lastTurnReason: 'upgraded_mid_turn',
-        lastTurnUpgraded: true,
+        ...(reachT3 ? { isBigTask: true } : {}),
+        lastTurnTier: toTier,
+        lastTurnReason: reachT3 ? 'upgraded_mid_turn' : 'upgraded_t1_to_t2',
+        lastTurnUpgraded: reachT3,
       });
 
+      // If this turn started as T1 (so invNum=0 skipped weak progression) and just escalated to T3,
+      // settle any still-unfinalized prior episode in this conversation now so it never stays orphaned!
+      if (reachT3 && curTier === 'T1') {
+        const refreshedSession = store.getOrCreateSession(conversationId, '');
+        finalizePreviousTurn(store, refreshedSession, input.lastUserInput || '', {
+          allowNeutralProgression: true,
+        });
+      }
+
       const upgradeMd = buildUpgradeBannerMarkdown({
+        fromTier: curTier,
+        toTier,
         domain: liveDom.domain,
         secondaryDomains: liveDom.secondaryDomains,
         toolCount: liveTel.toolCount,
@@ -388,6 +432,10 @@ export function handlePreInvocation(input, overrideDataDir) {
         },
       });
     }
+
+    // 0. Automatically settle stale unfinalized episodes from prior conversations (or >=30m idle)
+    // via gentle "Silent Accept" so multi-project users who don't type ++ still evolve Bandit & promotions!
+    settleStaleSilentEpisodes(store, { activeConversationId: conversationId });
 
     // 1. Pre-classify THIS single turn into T1 (sleep/meta), T2 (light boost <=3 rules, 0 scoring), or T3 (full closed loop)
     const explicit = parseExplicitPrefixFeedback(lastUserInput);

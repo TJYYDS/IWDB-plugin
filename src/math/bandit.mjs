@@ -120,6 +120,7 @@ export function retrieveExperienceSlate(db, { domain, secondaryDomains = [], sub
 
   const scoredExploit = [];
   const scoredExplore = [];
+  const scoredGlobalPrefs = [];
 
   const isAllDomains = domain === 'all';
   const secDomains = new Set(Array.isArray(secondaryDomains) ? secondaryDomains : []);
@@ -128,6 +129,22 @@ export function retrieveExperienceSlate(db, { domain, secondaryDomains = [], sub
 
   for (const exp of candidates) {
     if (excluded.has(exp.id)) continue;
+
+    // Cross-domain personal Taste & Collaboration DNA (global PREFERENCE) gets its own dedicated lightweight slot
+    if (exp.kind === 'PREFERENCE' && (exp.scope === 'global' || exp.domain === 'global')) {
+      const muPref = exp.alpha / (exp.alpha + exp.beta);
+      const decayPref = computeDecay(exp, config.decayLambdaPerDay);
+      const pinBoostPref = exp.pinned ? 1.25 : 1.0;
+      const rankPref = decayPref * muPref * (exp.severity || 1.0) * pinBoostPref;
+      scoredGlobalPrefs.push({
+        ...exp,
+        relevance: 0.9,
+        rankScore: Number(rankPref.toFixed(4)),
+        matchWeight: 0.65,
+        slotType: 'global_pref',
+      });
+      continue;
+    }
 
     const expTags = JSON.parse(exp.tags_json || '[]').map((t) => String(t).toLowerCase());
     const curTags = (subTags || []).map((t) => String(t).toLowerCase());
@@ -190,18 +207,20 @@ export function retrieveExperienceSlate(db, { domain, secondaryDomains = [], sub
 
   scoredExploit.sort((a, b) => b.rankScore - a.rankScore);
   scoredExplore.sort((a, b) => b.rankScore - a.rankScore);
+  scoredGlobalPrefs.sort((a, b) => b.rankScore - a.rankScore);
 
-  const maxExplore = isT2Light ? 0 : Math.min(config.maxExplorationSlots, mode === 'base' ? 2 : 1, slotCap);
+  const maxGlobalPrefs = isT2Light ? 1 : Math.min(config.maxGlobalPrefRules ?? 2, 2);
+  const maxExplore = isT2Light ? 0 : Math.min(config.maxExplorationSlots, mode === 'base' ? 1 : 1, slotCap);
   const maxExploit = Math.max(1, slotCap - Math.min(maxExplore, scoredExplore.length));
 
   const selected = [];
   let usedTokens = 28; // header line budget
 
-  const tryAdd = (item) => {
+  const tryAdd = (item, { ignoreSlotCap = false, extraBudget = 0 } = {}) => {
     const line = formatTelegraphRule(item);
     const cost = estimateTokens(line);
-    if (selected.length >= slotCap) return false;
-    if (usedTokens + cost > tokenBudget && selected.length >= 2) return false;
+    if (!ignoreSlotCap && selected.length >= slotCap) return false;
+    if (usedTokens + cost > tokenBudget + extraBudget && selected.length >= 2) return false;
     selected.push({ ...item, telegraph: line, estTokens: cost });
     usedTokens += cost;
     return true;
@@ -220,26 +239,74 @@ export function retrieveExperienceSlate(db, { domain, secondaryDomains = [], sub
     if (selected.length >= slotCap) break;
     tryAdd(item);
   }
+  // Dedicated cross-domain Taste & Collaboration DNA slots (max 1-2 lightweight lines with dedicated budget)
+  let addedPrefs = 0;
+  for (const pref of scoredGlobalPrefs) {
+    if (addedPrefs >= maxGlobalPrefs) break;
+    if (tryAdd(pref, { ignoreSlotCap: true, extraBudget: 140 })) addedPrefs++;
+  }
 
   return { selected, totalTokens: usedTokens };
 }
 
 export function formatTelegraphRule(exp) {
   const winPct = Math.round((exp.alpha / (exp.alpha + exp.beta)) * 100);
-  const badge = exp.state === 'GOLDEN' ? '★' : exp.state === 'CANDIDATE' ? '◇' : '●';
+  const isGlobalPref = exp.kind === 'PREFERENCE' && (exp.scope === 'global' || exp.domain === 'global');
+  const badge = isGlobalPref ? '◆' : exp.state === 'GOLDEN' ? '★' : exp.state === 'CANDIDATE' ? '◇' : '●';
+  const kindLabel = exp.kind === 'PREFERENCE' ? 'PREF' : exp.kind;
   const verifyPart = exp.verify ? ` | 验: ${exp.verify}` : '';
-  return `- ${badge}${exp.kind}(${winPct}%)[${exp.id}]: ${exp.when_condition} -> ${exp.rule}${verifyPart}`;
+  return `- ${badge}${kindLabel}(${winPct}%)[${exp.id}]: ${exp.when_condition} -> ${exp.rule}${verifyPart}`;
 }
 
-// Updates Bandit posterior (alpha, beta), independent session count, Lift, and enforces state transitions.
-export function updateBanditAfterEpisode(db, { episode, qFinal, confidence, baselineQ, isExplicit, config }) {
+/**
+ * Credit-split & clip single-turn advantage before adding to lift_sum.
+ * Prevents a single bad turn (e.g., Q=0.20 vs baseline=0.71) from hitting all co-injected
+ * innocent rules with the full raw -0.50 penalty ("collective punishment").
+ */
+export function computeAttributedLift(advantage, matchWeight, kEff, config = {}) {
+  const bound = config.liftClipBound ?? 0.25;
+  const clipped = clamp(Number(advantage) || 0, -bound, bound);
+  const weight = clamp(Number(matchWeight) || 1.0, 0.2, 1.5);
+  return clipped * (weight / Math.sqrt(Math.max(1, Number(kEff) || 1)));
+}
+
+/**
+ * Dual-gate automatic quarantine check:
+ * Requires sufficient exposures + independent sessions + negative attributed lift + low win rate (<45%).
+ * Built-in seeds and global user PREFERENCE rules carry stricter protection thresholds.
+ */
+export function shouldQuarantineExperience(exp, { exposures, sessions, meanLift, meanWin }, config = {}) {
+  if (!exp || exp.pinned) return false;
+  const isProtected = exp.origin === 'builtin_seed' || exp.kind === 'PREFERENCE';
+  const minExp = isProtected
+    ? (config.quarantineProtectedMinExposures ?? 12)
+    : (config.quarantineMinExposures ?? 8);
+  const minSess = isProtected
+    ? (config.quarantineProtectedMinSessions ?? 4)
+    : (config.quarantineMinSessions ?? 3);
+  const liftThresh = isProtected
+    ? (config.quarantineProtectedLiftThreshold ?? -0.10)
+    : (config.quarantineLiftThreshold ?? -0.08);
+  const winMax = isProtected
+    ? (config.quarantineProtectedWinMax ?? 0.42)
+    : (config.quarantineWinMax ?? 0.45);
+
+  return exposures >= minExp && sessions >= minSess && meanLift < liftThresh && meanWin < winMax;
+}
+
+// Updates Bandit posterior (alpha, beta), independent session count, Lift, rework penalty, and enforces state transitions.
+export function updateBanditAfterEpisode(db, { episode, qFinal, confidence, baselineQ, isExplicit, isRework = false, config }) {
   const injectedIds = JSON.parse(episode.injected_ids_json || '[]');
   if (injectedIds.length === 0) {
     return { updatedIds: [], snapshots: [], promotions: [], quarantines: [] };
   }
 
   const advantage = qFinal - baselineQ;
-  const reward = sigmoid(config.advantageKappa * advantage);
+  let reward = sigmoid(config.advantageKappa * advantage);
+  // Couple rework signal into credit assignment: rules present during a reworked task cannot earn high reward
+  if (isRework) {
+    reward = Math.min(reward, 0.28);
+  }
   const eta = isExplicit ? config.etaExplicit : config.etaImplicit;
   const subTags = JSON.parse(episode.sub_tags_json || '[]');
   const secondaryDomains = JSON.parse(episode.secondary_domains_json || '[]');
@@ -271,6 +338,7 @@ export function updateBanditAfterEpisode(db, { episode, qFinal, confidence, base
 
     const matchWeight = computeTagMatchWeight(exp, episode.domain, subTags, secondaryDomains);
     const step = eta * clamp(confidence, 0.15, 1.0) * (matchWeight / Math.sqrt(kEff));
+    const attributedLift = computeAttributedLift(advantage, matchWeight, kEff, config);
 
     const newAlpha = exp.alpha + step * reward;
     const newBeta = exp.beta + step * (1 - reward);
@@ -278,7 +346,7 @@ export function updateBanditAfterEpisode(db, { episode, qFinal, confidence, base
     const sessionSet = new Set(JSON.parse(exp.session_ids_json || '[]'));
     sessionSet.add(episode.conversation_id);
     const newSessions = sessionSet.size;
-    const newLiftSum = exp.lift_sum + advantage;
+    const newLiftSum = exp.lift_sum + attributedLift;
     const newLiftCount = exp.lift_count + 1;
     const meanLift = newLiftSum / newLiftCount;
     const meanWin = newAlpha / (newAlpha + newBeta);
@@ -286,10 +354,10 @@ export function updateBanditAfterEpisode(db, { episode, qFinal, confidence, base
 
     let nextState = exp.state;
     if (!exp.pinned) {
-      // Negative-lift automatic quarantine (protects future sessions from harmful rules!)
-      if (newExposures >= config.quarantineMinExposures && meanLift < config.quarantineLiftThreshold) {
+      // Dual-gate automatic quarantine (protects healthy rules from collective-punishment wipeouts!)
+      if (shouldQuarantineExperience(exp, { exposures: newExposures, sessions: newSessions, meanLift, meanWin }, config)) {
         nextState = 'ARCHIVED';
-        quarantines.push({ id: exp.id, title: exp.title, meanLift: Number(meanLift.toFixed(3)) });
+        quarantines.push({ id: exp.id, title: exp.title, meanLift: Number(meanLift.toFixed(3)), meanWin: Number(meanWin.toFixed(3)) });
       } else if (exp.state === 'CANDIDATE' && newSessions >= config.activeMinSessions && meanWin >= config.activeMeanMin) {
         nextState = 'ACTIVE';
         promotions.push({ id: exp.id, title: exp.title, from: 'CANDIDATE', to: 'ACTIVE' });
@@ -334,4 +402,98 @@ export function updateBanditAfterEpisode(db, { episode, qFinal, confidence, base
   }
 
   return { updatedIds, snapshots, promotions, quarantines, advantage: Number(advantage.toFixed(4)), reward: Number(reward.toFixed(4)) };
+}
+
+// Fully automatic self-cleaning hygiene:
+// 1) Cold-bench auto-prune: retires unpinned non-seed CANDIDATE rules with 0 exposures after N same-domain T3 episodes.
+// 2) Active pool soft cap per domain: prevents experience library dilution by retiring weakest CANDIDATE when full.
+// 3) Global PREFERENCE Taste DNA cap: retains only the top 5 sharpest cross-domain user preferences.
+export function runLibraryHygiene(db, { domain = null, config = {} } = {}) {
+  const now = new Date().toISOString();
+  const coldTurns = Math.max(4, Number(config.coldCandidateDomainTurns ?? 12));
+  const maxActivePerDomain = Math.max(6, Number(config.maxActivePerDomain ?? 14));
+  const maxGlobalPrefs = Math.max(2, Number(config.maxGlobalPrefsInLibrary ?? 5));
+  const archived = [];
+
+  // 1. Cold-bench auto-prune (0 exposures after >= coldTurns subsequent same-domain T3 episodes)
+  const coldCandidates = db
+    .prepare(`
+      SELECT * FROM experiences
+      WHERE state = 'CANDIDATE' AND pinned = 0 AND origin != 'seed' AND exposures = 0
+        AND NOT (kind = 'PREFERENCE' AND (scope = 'global' OR domain = 'global'))
+    `)
+    .all();
+
+  for (const exp of coldCandidates) {
+    const cntRow = db
+      .prepare(`
+        SELECT COUNT(*) AS cnt FROM episodes
+        WHERE cancel_status != 'VOIDED' AND created_at > ?
+          AND (domain = ? OR secondary_domains_json LIKE ?)
+      `)
+      .get(exp.created_at, exp.domain, `%"${exp.domain}"%`);
+    if (Number(cntRow?.cnt || 0) >= coldTurns) {
+      const note = `[自动淘汰: 冷板凳${cntRow.cnt}轮零曝光]`;
+      const nextRat = exp.rationale ? `${exp.rationale} ${note}`.slice(0, 260) : note;
+      db.prepare(`UPDATE experiences SET state = 'ARCHIVED', rationale = ?, updated_at = ? WHERE id = ?`).run(nextRat, now, exp.id);
+      archived.push({ id: exp.id, reason: 'cold_bench_zero_exposure' });
+    }
+  }
+
+  // 2. Per-domain active+candidate pool cap (keeps only the sharpest rules active)
+  const domainsToCheck = domain && ['coding', 'creative', 'product'].includes(domain) ? [domain] : ['coding', 'creative', 'product'];
+  for (const dom of domainsToCheck) {
+    const pool = db
+      .prepare(`
+        SELECT * FROM experiences
+        WHERE domain = ? AND state IN ('ACTIVE', 'CANDIDATE')
+          AND NOT (kind = 'PREFERENCE' AND (scope = 'global' OR domain = 'global'))
+      `)
+      .all(dom);
+    if (pool.length > maxActivePerDomain) {
+      const evictable = pool
+        .filter((e) => !e.pinned && e.origin !== 'seed' && e.state === 'CANDIDATE')
+        .sort((a, b) => {
+          const scoreA = a.lift_count > 0 ? a.lift_sum / a.lift_count : (a.alpha / (a.alpha + a.beta)) - 0.6;
+          const scoreB = b.lift_count > 0 ? b.lift_sum / b.lift_count : (b.alpha / (b.alpha + b.beta)) - 0.6;
+          if (scoreA !== scoreB) return scoreA - scoreB;
+          return String(a.updated_at).localeCompare(String(b.updated_at));
+        });
+      const excess = pool.length - maxActivePerDomain;
+      for (const drop of evictable.slice(0, excess)) {
+        const note = `[自动淘汰: 领域活跃池上限${maxActivePerDomain}]`;
+        const nextRat = drop.rationale ? `${drop.rationale} ${note}`.slice(0, 260) : note;
+        db.prepare(`UPDATE experiences SET state = 'ARCHIVED', rationale = ?, updated_at = ? WHERE id = ?`).run(nextRat, now, drop.id);
+        archived.push({ id: drop.id, reason: 'domain_pool_cap' });
+      }
+    }
+  }
+
+  // 3. Global PREFERENCE Taste DNA cap (max 5 sharpest cross-domain preferences)
+  const globalPrefs = db
+    .prepare(`
+      SELECT * FROM experiences
+      WHERE kind = 'PREFERENCE' AND (scope = 'global' OR domain = 'global')
+        AND state IN ('GOLDEN', 'ACTIVE', 'CANDIDATE')
+    `)
+    .all();
+  if (globalPrefs.length > maxGlobalPrefs) {
+    const evictable = globalPrefs
+      .filter((e) => !e.pinned)
+      .sort((a, b) => {
+        const wa = a.alpha / (a.alpha + a.beta);
+        const wb = b.alpha / (b.alpha + b.beta);
+        if (wa !== wb) return wa - wb;
+        return String(a.updated_at).localeCompare(String(b.updated_at));
+      });
+    const excess = globalPrefs.length - maxGlobalPrefs;
+    for (const drop of evictable.slice(0, excess)) {
+      const note = `[自动淘汰: 跨领域偏好上限${maxGlobalPrefs}]`;
+      const nextRat = drop.rationale ? `${drop.rationale} ${note}`.slice(0, 260) : note;
+      db.prepare(`UPDATE experiences SET state = 'ARCHIVED', rationale = ?, updated_at = ? WHERE id = ?`).run(nextRat, now, drop.id);
+      archived.push({ id: drop.id, reason: 'global_pref_cap' });
+    }
+  }
+
+  return archived;
 }

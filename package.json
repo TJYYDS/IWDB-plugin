@@ -1,6 +1,6 @@
 {
   "name": "iwdb",
-  "version": "0.4.1",
+  "version": "0.4.3",
   "description": "IWDB (I Will Do Better) — Self-evolving mathematical evaluation and experience plugin for Antigravity big projects.",
   "type": "module",
   "license": "MIT",
